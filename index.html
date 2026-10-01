@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTCUSDT en vivo</title>
+<style>
+  :root { --bg:#0e1117; --fg:#d1d4dc; --mut:#787b86; --line:#2a2e39; --inp:#1c2030; }
+  label.c { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--mut); }
+  input[type=color] { width:32px; height:28px; padding:2px; cursor:pointer; text-transform:none; }
+  #reset, #indBtn { background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; cursor:pointer; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); }
+  input, select { background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:14px; }
+  input { width:100px; text-transform:uppercase; }
+  #price { font-size:18px; font-weight:600; margin-left:auto; }
+  #status { font-size:12px; color:var(--mut); }
+  #wrap { flex:1; display:flex; flex-direction:column; min-height:0; }
+  .box { position:relative; min-height:0; }
+  #top { flex:1 1 0; min-height:140px; } .pane { flex:0 0 150px; border-top:1px solid var(--line); }
+  .pcv { position:absolute; left:0; top:0; z-index:4; pointer-events:none; }
+  .pane .rz { position:absolute; left:0; right:0; top:-4px; height:9px; cursor:ns-resize; z-index:7; touch-action:none; }
+  .pane .rz:hover, .pane .rz.on { background:rgba(41,98,255,.55); }
+  .pane .x { position:absolute; right:74px; top:4px; z-index:6; background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:4px; cursor:pointer; font-size:11px; padding:1px 6px; }
+  #ind { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:50; display:flex; align-items:center; justify-content:center; }
+  #ind[hidden] { display:none; }
+  .dlg { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:10px; width:min(440px,92vw); max-height:80vh; overflow:auto; }
+  .dlg .hd { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; font-weight:600; }
+  .dlg .hd button { background:none; border:0; color:var(--fg); font-size:16px; cursor:pointer; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 14px; cursor:pointer; border-top:1px solid var(--line); }
+  .row:hover { background:var(--inp); } .row small { color:var(--mut); } .row .on { color:#26a69a; white-space:nowrap; } .row span { white-space:nowrap; color:var(--mut); }
+  .chart { position:absolute; inset:0; }
+  .legend { position:absolute; left:8px; top:6px; z-index:5; font-size:12px; color:var(--mut); pointer-events:none; line-height:1.5; }
+  #cv { position:absolute; left:0; top:0; z-index:4; pointer-events:none; cursor:crosshair; }
+  #tools { position:absolute; left:6px; top:40px; z-index:6; display:flex; flex-direction:column; gap:4px; }
+  #tools button { width:32px; height:32px; background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:6px; cursor:pointer; font-size:15px; padding:0; }
+  #tools button.on { outline:2px solid #2962ff; }
+  #props { position:absolute; top:6px; left:50%; transform:translateX(-50%); z-index:8; display:flex; gap:6px; align-items:center; background:var(--inp); border:1px solid var(--line); border-radius:8px; padding:4px 8px; }
+  #props[hidden] { display:none; }
+  #cd { position:absolute; right:0; z-index:5; display:none; font-size:10px; line-height:13px; text-align:center; color:#fff; padding:0; pointer-events:none; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <input id="sym" value="BTCUSDT">
+  <select id="tf">
+    <option>1m</option><option selected>5m</option><option>15m</option>
+    <option>1h</option><option>4h</option><option>1d</option>
+  </select>
+  <label class="c">Alza<input type="color" id="cUp" value="#26a69a"></label>
+  <label class="c">Baja<input type="color" id="cDown" value="#ef5350"></label>
+  <label class="c">EMA<input type="color" id="cEma" value="#f5c542"></label>
+  <label class="c">Fondo<input type="color" id="cBg" value="#0e1117"></label>
+  <button id="reset" type="button">Restablecer</button>
+  <button id="indBtn" type="button">ƒx Indicadores</button>
+  <span id="status">Conectando…</span>
+  <span id="price">--</span>
+</header>
+<div id="wrap">
+  <div class="box" id="top"><div class="legend" id="leg1"></div><div class="chart" id="c1"></div>
+    <canvas id="cv"></canvas><div id="cd"></div>
+    <div id="props" hidden>
+      <input type="color" id="pColor" title="Color">
+      <select id="pWidth" title="Grosor"><option value="1">1 px</option><option value="1.5">1.5 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option></select>
+      <select id="pStyle" title="Estilo"><option value="solid">Continua</option><option value="dashed">Guiones</option><option value="dotted">Puntos</option></select>
+    </div>
+    <div id="tools">
+      <button data-t="cursor" class="on" title="Cursor">✛</button>
+      <button data-t="h" title="Línea horizontal">―</button>
+      <button data-t="v" title="Línea vertical">¦</button>
+      <button data-t="ruler" title="Regla: mide precio, % y tiempo">📏</button>
+      <button data-t="long" title="Posición larga (3 clics: entrada, TP, SL)">▲</button>
+      <button data-t="short" title="Posición corta (3 clics: entrada, TP, SL)">▼</button>
+      <button id="del" title="Borrar el dibujo seleccionado">✖</button>
+      <button id="undo" title="Deshacer último">↶</button>
+      <button id="clr" title="Borrar todo">🗑</button>
+    </div>
+  </div>
+</div>
+
+<div id="ind" hidden><div class="dlg"><div class="hd">Indicadores <button id="indX">✕</button></div><div id="indList"></div></div></div>
+<script>
+const LIB_URLS = [
+  "https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js",
+  "https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/lightweight-charts/4.1.3/lightweight-charts.standalone.production.js"
+];
+function loadLib(i) {
+  if (i >= LIB_URLS.length) {
+    document.getElementById("status").textContent =
+      "No se pudo cargar la librería del gráfico. Revisa tu conexión o bloqueadores (adblock/VPN).";
+    return;
+  }
+  const s = document.createElement("script");
+  s.src = LIB_URLS[i];
+  s.onload = () => (window.LightweightCharts ? start() : loadLib(i + 1));
+  s.onerror = () => loadLib(i + 1);
+  document.head.appendChild(s);
+}
+loadLib(0);
+
+function start() {
+const TZ_OFFSET = 0;                 // UTC, igual que Binance Market Data
+const EMA_LEN = 200, ALPHA = 2 / (EMA_LEN + 1);
+const REST = "https://data-api.binance.vision/api/v3/klines";
+const WS = "wss://stream.binance.com:9443/ws/";
+
+const opts = (extra = {}) => ({
+  layout: { background: { color: "#0e1117" }, textColor: "#d1d4dc" },
+  grid: { vertLines: { color: "#1c2030" }, horzLines: { color: "#1c2030" } },
+  rightPriceScale: { borderColor: "#2a2e39" },
+  timeScale: { borderColor: "#2a2e39", timeVisible: true, secondsVisible: false },
+  crosshair: { mode: 0 }, autoSize: true, ...extra
+});
+const chart1 = LightweightCharts.createChart(document.getElementById("c1"), opts());
+
+const candles = chart1.addCandlestickSeries({
+  upColor: "#26a69a", downColor: "#ef5350", borderVisible: false,
+  wickUpColor: "#26a69a", wickDownColor: "#ef5350"
+});
+const emaS = chart1.addLineSeries({ color: "#f5c542", lineWidth: 2, priceLineVisible: false, lastValueVisible: true });
+const DEFS = {
+  s9:   { name: "Suma Taker 9",   n: 9,   type: "sum", desc: "Suma móvil de Taker Buy y Sell de las últimas 9 velas" },
+  s50:  { name: "Suma Taker 50",  n: 50,  type: "sum", desc: "Suma móvil de Taker Buy y Sell de las últimas 50 velas" },
+  s200: { name: "Suma Taker 200", n: 200, type: "sum", desc: "Suma móvil de Taker Buy y Sell de las últimas 200 velas" },
+  bar:  { name: "Taker por vela", type: "bar", desc: "Taker Buy (arriba) y Taker Sell (abajo) de cada vela" }
+};
+const panes = []; let lastBase = {};
+const pf = { type: "price", precision: 2, minMove: 0.01 };
+const rgba = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+
+// Sincronizar desplazamiento/zoom entre ambos gráficos
+let syncing = false;
+
+// ---- Colores personalizables (se guardan en el navegador) ----
+const DEFAULTS = { up: "#26a69a", down: "#ef5350", ema: "#f5c542", bg: "#0e1117" };
+let colors = { ...DEFAULTS };
+try { Object.assign(colors, JSON.parse(localStorage.getItem("btcColors") || "{}")); } catch (e) {}
+
+function applyColors() {
+  const { up, down, ema, bg } = colors;
+  const n = parseInt(bg.slice(1), 16);
+  const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  const light = lum > 0.5;
+  const text = light ? "#131722" : "#d1d4dc";
+  const grid = light ? "#e0e3eb" : "#1c2030";
+  const border = light ? "#c9ccd6" : "#2a2e39";
+  const root = document.documentElement.style;
+  root.setProperty("--bg", bg); root.setProperty("--fg", text);
+  root.setProperty("--line", border); root.setProperty("--inp", light ? "#ffffff" : "#1c2030");
+  root.setProperty("--mut", light ? "#555a66" : "#787b86");
+  const base = {
+    layout: { background: { color: bg }, textColor: text },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border }, timeScale: { borderColor: border }
+  };
+  lastBase = base; chart1.applyOptions(base); panes.forEach(pn => pn.chart.applyOptions(base));
+  candles.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
+  emaS.applyOptions({ color: ema });
+  panes.forEach(paneColors);
+  cUp.value = up; cDown.value = down; cEma.value = ema; cBg.value = bg;
+}
+function setColor(key, val) {
+  colors[key] = val; applyColors();
+  try { localStorage.setItem("btcColors", JSON.stringify(colors)); } catch (e) {}
+}
+cUp.oninput = e => setColor("up", e.target.value);
+cDown.oninput = e => setColor("down", e.target.value);
+cEma.oninput = e => setColor("ema", e.target.value);
+cBg.oninput = e => setColor("bg", e.target.value);
+document.getElementById("reset").onclick = () => {
+  colors = { ...DEFAULTS }; applyColors();
+  try { localStorage.removeItem("btcColors"); } catch (e) {}
+};
+applyColors();
+
+let data = [];   // {time, open, high, low, close, vol, buy, sell, ema}
+let ws = null, gen = 0;
+
+const fmt = (n, d = 2) => Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+function build(k) {
+  const vol = +k.vol, buy = +k.buy;
+  return { time: k.t / 1000 + TZ_OFFSET, open: +k.o, high: +k.h, low: +k.l, close: +k.c, vol, buy, sell: vol - buy };
+}
+function calcEma(i) {
+  const c = data[i].close;
+  if (i === 0) return c;
+  return data[i - 1].ema * (1 - ALPHA) + c * ALPHA;
+}
+function paint(d) {
+  candles.update({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close });
+  if (d.ema !== undefined) emaS.update({ time: d.time, value: d.ema });
+  panes.forEach(updPane);
+  document.getElementById("price").textContent = fmt(d.close);
+}
+
+const MAX = 10000;   // límite de velas guardadas/cargadas
+let cur = { sym: "", tf: "" }, noMore = false, loadingOld = false, saveT = null;
+const fromRow = r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4], vol: r[5], buy: r[6], sell: r[5] - r[6] });
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open("btcChart", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbGet(k) {
+  try { const db = await idb(); return await new Promise((res, rej) => { const q = db.transaction("k").objectStore("k").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+  catch (e) { return null; }
+}
+async function idbSet(k, v) { try { const db = await idb(); db.transaction("k", "readwrite").objectStore("k").put(v, k); } catch (e) {} }
+function saveNow() {   // guarda las últimas MAX velas de este par y temporalidad
+  if (!data.length || !cur.sym) return;
+  idbSet(cur.sym + "|" + cur.tf, data.slice(-MAX).map(d => [d.time, d.open, d.high, d.low, d.close, d.vol, d.buy]));
+}
+function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 3000); }
+async function fetchK(sym, tf, o) {
+  const q = new URLSearchParams({ symbol: sym, interval: tf, limit: o.limit || 1000 });
+  if (o.startTime) q.set("startTime", o.startTime);
+  if (o.endTime) q.set("endTime", o.endTime);
+  const r = await fetch(`${REST}?${q}`); if (!r.ok) throw new Error("HTTP " + r.status);
+  return (await r.json()).map(x => build({ t: x[0], o: x[1], h: x[2], l: x[3], c: x[4], vol: x[5], buy: x[9] }));
+}
+function redrawAll() {
+  candles.setData(data.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+  emaS.setData(data.slice(EMA_LEN).map(d => ({ time: d.time, value: d.ema })));
+  panes.forEach(setPane);
+}
+function setStatus() { if (ws && ws.readyState === 1) { const st = document.getElementById("status"); st.textContent = `● En vivo · ${data.length} velas`; st.style.color = "#26a69a"; } }
+async function loadOlder() {   // al llegar al borde izquierdo, trae 1000 velas más antiguas
+  if (loadingOld || noMore || !data.length || data.length >= MAX) return;
+  loadingOld = true; const my = gen, lim = Math.min(1000, MAX - data.length);
+  try {
+    const older = await fetchK(cur.sym, cur.tf, { endTime: data[0].time * 1000 - 1, limit: lim });
+    if (my !== gen) { loadingOld = false; return; }
+    if (older.length < lim) noMore = true;
+    if (older.length) {
+      const rg = chart1.timeScale().getVisibleLogicalRange(), add = older.length;
+      data = [...older, ...data];
+      data.forEach((d, i) => { d.ema = calcEma(i); });
+      redrawAll();
+      if (rg) chart1.timeScale().setVisibleLogicalRange({ from: rg.from + add, to: rg.to + add });
+      scheduleSave(); setStatus();
+    }
+  } catch (e) {}
+  loadingOld = false;
+  const r2 = chart1.timeScale().getVisibleLogicalRange();
+  if (r2 && r2.from < 30 && !noMore) setTimeout(loadOlder, 80);
+}
+chart1.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 30) loadOlder(); });
+addEventListener("pagehide", saveNow);
+
+async function load() {
+  const my = ++gen;
+  if (ws) { ws.onclose = null; ws.close(); }
+  const sym = document.getElementById("sym").value.trim().toUpperCase();
+  const tf = document.getElementById("tf").value;
+  const status = document.getElementById("status");
+  status.textContent = "Cargando historial…";
+  try {
+    noMore = false;
+    const cached = await idbGet(sym + "|" + tf);
+    if (my !== gen) return;
+    data = (cached || []).map(fromRow);
+    if (data.length && Date.now() - data[data.length - 1].time * 1000 > IV[tf] * 9000) data = [];   // guardado demasiado viejo
+    if (data.length) {   // completar lo que pasó desde el último guardado
+      status.textContent = "Actualizando historial…";
+      for (let g = 0; g < 10; g++) {
+        const got = await fetchK(sym, tf, { startTime: data[data.length - 1].time * 1000 });
+        if (my !== gen) return;
+        got.forEach(d => { const l = data[data.length - 1]; if (d.time === l.time) data[data.length - 1] = d; else if (d.time > l.time) data.push(d); });
+        if (got.length < 1000) break;
+      }
+    } else {
+      data = await fetchK(sym, tf, {});
+      if (my !== gen) return;
+    }
+    cur = { sym, tf };
+    data.forEach((d, i) => { d.ema = calcEma(i); });
+    candles.setData(data.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
+    emaS.setData(data.slice(EMA_LEN).map(d => ({ time: d.time, value: d.ema })));
+    panes.forEach(setPane);
+    document.getElementById("price").textContent = fmt(data[data.length - 1].close);
+    chart1.timeScale().setVisibleLogicalRange({ from: data.length - 120, to: data.length + 5 });
+    document.getElementById("leg1").textContent = `${sym} · ${tf} · EMA ${EMA_LEN} · hora UTC`;
+    scheduleSave();
+    connect(sym, tf, my);
+  } catch (e) {
+    status.textContent = "Error: " + e.message + " (revisa el par)";
+  }
+}
+
+let syncing2 = false;
+async function resync() {   // trae solo las velas que faltaron y reconecta; conserva zoom, posición y dibujos
+  if (syncing2 || !data.length) return;
+  syncing2 = true;
+  const my = gen, sym = document.getElementById("sym").value.trim().toUpperCase(), tf = document.getElementById("tf").value;
+  try {
+    const from = data[data.length - 1].time * 1000;
+    const r = await fetch(`${REST}?symbol=${sym}&interval=${tf}&startTime=${from}&limit=1000`);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const raw = await r.json();
+    if (my !== gen) { syncing2 = false; return; }
+    if (raw.length >= 1000) { syncing2 = false; return load(); }   // ausencia muy larga: recarga completa
+    raw.forEach(x => {
+      const d = build({ t: x[0], o: x[1], h: x[2], l: x[3], c: x[4], vol: x[5], buy: x[9] });
+      if (d.time === data[data.length - 1].time) data[data.length - 1] = d; else data.push(d);
+      const i = data.length - 1; d.ema = calcEma(i); paint(d);
+    });
+    scheduleSave();
+    if (!ws || ws.readyState > 1) connect(sym, tf, my);
+  } catch (e) { setTimeout(() => { if (my === gen) resync(); }, 3000); }
+  syncing2 = false;
+}
+function connect(sym, tf, my) {
+  if (ws) { ws.onclose = null; ws.close(); }
+  ws = new WebSocket(WS + sym.toLowerCase() + "@kline_" + tf);
+  ws.onopen = () => { setStatus(); };
+  ws.onmessage = ev => {
+    const k = JSON.parse(ev.data).k;
+    const d = build({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, vol: k.v, buy: k.V });
+    const last = data[data.length - 1];
+    if (last && d.time === last.time) data[data.length - 1] = d;
+    else { data.push(d); scheduleSave(); }
+    const i = data.length - 1;
+    d.ema = calcEma(i);
+    paint(d);
+  };
+  ws.onclose = () => {
+    if (my !== gen) return;
+    document.getElementById("status").textContent = "Reconectando…";
+    document.getElementById("status").style.color = "";
+    setTimeout(() => { if (my === gen) resync(); }, 2000);   // completa velas faltantes sin tocar la vista
+  };
+}
+
+// Leyenda de valores al pasar el cursor
+chart1.subscribeCrosshairMove(p => {
+  const c = p.seriesData && p.seriesData.get(candles);
+  const e = p.seriesData && p.seriesData.get(emaS);
+  if (!c) return;
+  document.getElementById("leg1").textContent =
+    `O ${fmt(c.open)}  H ${fmt(c.high)}  L ${fmt(c.low)}  C ${fmt(c.close)}` + (e ? `  ·  EMA${EMA_LEN} ${fmt(e.value)}` : "");
+});
+
+
+// ---- Paneles de indicadores ----
+const allCharts = () => [chart1, ...panes.map(p => p.chart)];
+let xs = false;
+const closeAt = t => { let lo = 0, hi = data.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (data[m].time === t) return data[m].close; data[m].time < t ? lo = m + 1 : hi = m - 1; } return null; };
+function syncCross(src, p) {   // cursor compartido entre todos los paneles
+  if (xs || src !== hovered) return; xs = true;
+  try {
+    allCharts().forEach(ch => {
+      if (ch === src) return;
+      const pn = panes.find(q => q.chart === ch);
+      if (!p.time) { ch.clearCrosshairPosition(); return; }
+      if (!pn) { const c = closeAt(p.time); c !== null ? ch.setCrosshairPosition(c, p.time, candles) : ch.clearCrosshairPosition(); }
+      else ch.setCrosshairPosition(0, p.time, pn.a);
+    });
+  } catch (e) {}
+  xs = false;
+}
+function rangeSync(src, r) {
+  if (syncing || !r) return; syncing = true;
+  allCharts().forEach(c => c !== src && c.timeScale().setVisibleLogicalRange(r));
+  syncing = false;
+}
+chart1.subscribeCrosshairMove(p => syncCross(chart1, p));
+chart1.timeScale().subscribeVisibleLogicalRangeChange(r => rangeSync(chart1, r));
+const hz = (ch, on) => ch.applyOptions({ crosshair: { horzLine: { visible: on, labelVisible: on } } });
+let hovered = null;
+const focusPane = ch => { hovered = ch; allCharts().forEach(c => hz(c, c === ch)); };
+const leaveAll = () => { hovered = null; allCharts().forEach(c => { try { c.clearCrosshairPosition(); } catch (e) {} }); };
+document.getElementById("top").addEventListener("mouseenter", () => focusPane(chart1));
+document.getElementById("top").addEventListener("mouseleave", leaveAll);
+
+function valAt(pn, i) {
+  const df = pn.def;
+  if (df.type === "bar") return { a: data[i].buy, b: -data[i].sell };
+  if (i < df.n - 1) return null;
+  let a = 0, b = 0; for (let j = i - df.n + 1; j <= i; j++) { a += data[j].buy; b += data[j].sell; }
+  return { a, b };
+}
+function setPane(pn) {   // las velas sin valor van como "vacías" para mantener el mismo eje que el gráfico
+  const A = [], B = [];
+  data.forEach((d, i) => { const v = valAt(pn, i); A.push(v ? { time: d.time, value: v.a } : { time: d.time }); B.push(v ? { time: d.time, value: v.b } : { time: d.time }); });
+  pn.a.setData(A); pn.b.setData(B); pn.legend.textContent = pn.title;
+}
+function updPane(pn) {
+  const i = data.length - 1, v = i >= 0 && valAt(pn, i); if (!v) return;
+  pn.a.update({ time: data[i].time, value: v.a }); pn.b.update({ time: data[i].time, value: v.b });
+}
+function paneColors(pn) {
+  if (pn.def.type === "bar") { pn.a.applyOptions({ color: colors.up }); pn.b.applyOptions({ color: colors.down }); }
+  else pn.a.applyOptions({ lineColor: colors.up, topColor: rgba(colors.up, .45), bottomColor: rgba(colors.up, .03) });
+}
+function addPane(id) {
+  const df = DEFS[id], box = document.createElement("div");
+  box.className = "box pane";
+  box.innerHTML = '<div class="legend"></div><div class="chart"></div><canvas class="pcv"></canvas><div class="rz" title="Arrastra para cambiar el tamaño (doble clic: restablecer)"></div><button class="x" title="Quitar indicador">✕</button>';
+  box.style.flex = `0 0 ${paneH[id] || 150}px`;
+  document.getElementById("wrap").appendChild(box);
+  const chart = LightweightCharts.createChart(box.querySelector(".chart"), opts());
+  chart.applyOptions({ ...lastBase, rightPriceScale: { borderColor: lastBase.rightPriceScale ? lastBase.rightPriceScale.borderColor : "#2a2e39", minimumWidth: minW } });
+  let a, b;
+  if (df.type === "bar") { a = chart.addHistogramSeries({ priceFormat: pf }); b = chart.addHistogramSeries({ priceFormat: pf }); }
+  else {
+    a = chart.addAreaSeries({ lineColor: "#26a69a", topColor: "rgba(38,166,154,.45)", bottomColor: "rgba(38,166,154,.03)", lineWidth: 2, priceFormat: pf });
+    b = chart.addLineSeries({ color: "#ff2d2d", lineWidth: 2, priceFormat: pf });
+  }
+  const title = df.type === "bar" ? "Taker por vela · Buy (↑) / Sell (↓) · BTC" : `Suma ${df.n} velas · Taker Buy (área) / Taker Sell (línea) · BTC`;
+  const pn = { id, def: df, box, chart, a, b, title, legend: box.querySelector(".legend") };
+  chart.subscribeCrosshairMove(p => {
+    syncCross(chart, p);
+    const x = p.seriesData && p.seriesData.get(a), y = p.seriesData && p.seriesData.get(b);
+    if (!x || !y || x.value === undefined || y.value === undefined) return;
+    const buy = x.value, sell = df.type === "bar" ? -y.value : y.value;
+    const utc = new Date((p.time - TZ_OFFSET) * 1000).toISOString().slice(0, 16).replace("T", " ");
+    pn.legend.textContent = `${df.name} · ${utc} UTC · Buy ${fmt(buy, 2)}  Sell ${fmt(sell, 2)}  Delta ${fmt(buy - sell, 2)} BTC`;
+  });
+  chart.timeScale().subscribeVisibleLogicalRangeChange(r => rangeSync(chart, r));
+  box.addEventListener("mouseenter", () => focusPane(chart));
+  box.addEventListener("mouseleave", leaveAll);
+  box.querySelector(".x").onclick = () => toggleInd(id);
+  const rz = box.querySelector(".rz");
+  rz.onpointerdown = e => {
+    e.preventDefault(); rz.setPointerCapture(e.pointerId); rz.classList.add("on");
+    const y0 = e.clientY, h0 = box.offsetHeight;
+    const others = panes.filter(q => q !== pn).reduce((t, q) => t + q.box.offsetHeight, 0);
+    const maxH = document.getElementById("wrap").clientHeight - 140 - others;
+    rz.onpointermove = ev => { const h = Math.round(Math.max(50, Math.min(maxH, h0 + (y0 - ev.clientY)))); box.style.flex = `0 0 ${h}px`; paneH[id] = h; };
+    rz.onpointerup = () => { rz.classList.remove("on"); rz.onpointermove = rz.onpointerup = null; saveH(); };
+  };
+  rz.ondblclick = () => { delete paneH[id]; box.style.flex = "0 0 150px"; saveH(); };
+  panes.push(pn); paneColors(pn); hz(chart, false);
+  pn.legend.textContent = title; if (data.length) setPane(pn);
+  const r = chart1.timeScale().getVisibleLogicalRange(); if (r) chart.timeScale().setVisibleLogicalRange(r);
+}
+let paneH = {};
+try { paneH = JSON.parse(localStorage.getItem("btcPaneH") || "{}") || {}; } catch (e) {}
+const saveH = () => { try { localStorage.setItem("btcPaneH", JSON.stringify(paneH)); } catch (e) {} };
+let active = ["s50"];
+try { const sv = JSON.parse(localStorage.getItem("btcInd")); if (Array.isArray(sv)) active = sv.filter(id => DEFS[id]); } catch (e) {}
+function toggleInd(id) {
+  const k = active.indexOf(id);
+  if (k >= 0) { active.splice(k, 1); const j = panes.findIndex(q => q.id === id); panes[j].chart.remove(); panes[j].box.remove(); panes.splice(j, 1); }
+  else { active.push(id); addPane(id); }
+  try { localStorage.setItem("btcInd", JSON.stringify(active)); } catch (e) {}
+  renderMenu();
+}
+const menu = document.getElementById("ind");
+function renderMenu() {
+  document.getElementById("indList").innerHTML = Object.entries(DEFS).map(([id, d]) => {
+    const on = active.includes(id);
+    return `<div class="row" data-id="${id}"><div><b>${d.name}</b><br><small>${d.desc}</small></div><span class="${on ? "on" : ""}">${on ? "✓ Activo" : "+ Añadir"}</span></div>`;
+  }).join("");
+}
+document.getElementById("indList").onclick = e => { const r = e.target.closest(".row"); if (r) toggleInd(r.dataset.id); };
+document.getElementById("indBtn").onclick = () => { menu.hidden = false; };
+document.getElementById("indX").onclick = () => { menu.hidden = true; };
+menu.onclick = e => { if (e.target === menu) menu.hidden = true; };
+
+// ---- Cuenta regresiva de la vela ----
+const IV = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1d": 864e5 };
+const cd = document.getElementById("cd");
+const pw = () => { try { return chart1.priceScale("right").width() || 64; } catch (e) { return 64; } };
+const th = () => { try { return chart1.timeScale().height() || 26; } catch (e) { return 26; } };
+const p2 = n => String(n).padStart(2, "0");
+function tickCd() {
+  const last = data[data.length - 1], y = last ? candles.priceToCoordinate(last.close) : null;
+  if (y === null) { cd.style.display = "none"; return; }
+  const s = Math.max(0, Math.floor((last.time * 1000 + IV[document.getElementById("tf").value] - Date.now()) / 1000));
+  const h = Math.floor(s / 3600);
+  cd.textContent = (h ? h + ":" : "") + p2(Math.floor(s % 3600 / 60)) + ":" + p2(s % 60);
+  const bg = last.close >= last.open ? colors.up : colors.down, n = parseInt(bg.slice(1), 16);
+  const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  cd.style.cssText += `;display:block;top:${y + 8}px;width:${pw()}px;background:${bg};color:${lum > 0.6 ? "#131722" : "#fff"}`;
+}
+
+// ---- Herramientas de dibujo: editables y guardadas por par ----
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), topBox = document.getElementById("top");
+const drawings = []; let tool = "cursor", pending = null, mouse = null, sel = null, drag = null;
+topBox.style.touchAction = "none";
+const symKey = () => "btcDraw:" + document.getElementById("sym").value.trim().toUpperCase();
+const save = () => { try { localStorage.setItem(symKey(), JSON.stringify(drawings)); } catch (e) {} };
+function loadDrawings() { drawings.length = 0; sel = null; try { drawings.push(...JSON.parse(localStorage.getItem(symKey()) || "[]")); } catch (e) {} }
+const ivS = () => IV[document.getElementById("tf").value] / 1000;
+// Los dibujos se guardan por tiempo y precio: sirven en cualquier temporalidad
+function t2l(t) {
+  const n = data.length; if (!n) return null;
+  if (t >= data[n - 1].time) return n - 1 + (t - data[n - 1].time) / ivS();
+  if (t <= data[0].time) return (t - data[0].time) / ivS();
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; data[m].time <= t ? lo = m : hi = m; }
+  return lo + (t - data[lo].time) / (data[hi].time - data[lo].time);
+}
+function l2t(l) {
+  const n = data.length; if (!n || l === null) return null;
+  if (l >= n - 1) return data[n - 1].time + (l - (n - 1)) * ivS();
+  if (l <= 0) return data[0].time + l * ivS();
+  const i = Math.floor(l); return data[i].time + (l - i) * (data[i + 1].time - data[i].time);
+}
+const sh = (t, dl) => l2t(t2l(t) + dl);
+const X = t => { const l = t2l(t); return l === null ? null : chart1.timeScale().logicalToCoordinate(l); };
+const Y = p => candles.priceToCoordinate(p);
+const pt = (x, y) => { const l = chart1.timeScale().coordinateToLogical(x); return { l, t: l2t(l), p: candles.coordinateToPrice(y), x, y }; };
+const btns = document.querySelectorAll("#tools button[data-t]");
+function setTool(t) {
+  tool = t; pending = null; cv.style.pointerEvents = t === "cursor" ? "none" : "auto";
+  btns.forEach(b => b.classList.toggle("on", b.dataset.t === t));
+}
+btns.forEach(b => b.onclick = () => setTool(b.dataset.t));
+function delSel() { const i = drawings.indexOf(sel); if (i >= 0) { drawings.splice(i, 1); sel = null; save(); } }
+document.getElementById("del").onclick = delSel;
+document.getElementById("undo").onclick = () => { drawings.pop(); sel = null; save(); };
+document.getElementById("clr").onclick = () => { if (confirm("¿Borrar todos los dibujos de este par?")) { drawings.length = 0; sel = null; save(); setTool("cursor"); } };
+addEventListener("keydown", e => {
+  if (e.key === "Escape") setTool("cursor");
+  if ((e.key === "Delete" || e.key === "Backspace") && sel && e.target.tagName !== "INPUT") delSel();
+});
+document.getElementById("sym").addEventListener("change", loadDrawings);
+
+function mk(k, pts) {
+  const s = q => ({ t: q.t, p: q.p });
+  if (k === "ruler") return { k: "r", a: s(pts[0]), b: s(pts[1]) };
+  const e = pts[0], c = pts[1];
+  return { k: "pos", side: k, e: s(e), t2: c.t, tp: c.p, sl: pts[2] ? pts[2].p : 2 * e.p - c.p };
+}
+// Crear dibujos (canvas activo solo mientras hay una herramienta elegida)
+cv.onpointermove = e => { mouse = pt(e.offsetX, e.offsetY); };
+cv.onpointerleave = () => { mouse = null; };
+cv.onpointerdown = e => {
+  const m = pt(e.offsetX, e.offsetY); mouse = m;
+  if (m.l === null || m.p === null) return;
+  let d = null;
+  if (tool === "h") d = { k: "h", p: m.p };
+  else if (tool === "v") d = { k: "v", t: m.t };
+  else {
+    pending = pending || { k: tool, pts: [] }; pending.pts.push(m);
+    if (pending.pts.length === (tool === "ruler" ? 2 : 3)) d = mk(pending.k, pending.pts);
+  }
+  if (d) { drawings.push(d); sel = d; save(); setTool("cursor"); }
+};
+
+// Geometría: puntos de control y detección de clic
+function anch(d) {
+  if (d.k === "h") { const y = Y(d.p); return y === null ? [] : [{ h: "body", x: 50, y }]; }
+  if (d.k === "v") { const x = X(d.t); return x === null ? [] : [{ h: "body", x, y: 50 }]; }
+  if (d.k === "r") {
+    const a = [X(d.a.t), Y(d.a.p)], b = [X(d.b.t), Y(d.b.p)];
+    return [...a, ...b].includes(null) ? [] : [{ h: "a", x: a[0], y: a[1] }, { h: "b", x: b[0], y: b[1] }];
+  }
+  const xa = X(d.e.t), xb = X(d.t2), yE = Y(d.e.p), yT = Y(d.tp), yS = Y(d.sl);
+  if ([xa, xb, yE, yT, yS].includes(null)) return [];
+  const xr = Math.max(xa, xb);
+  return [{ h: "tp", x: xr, y: yT }, { h: "sl", x: xr, y: yS }, { h: "w", x: xr, y: yE }];
+}
+function inBody(d, x, y) {
+  if (d.k === "h") { const y0 = Y(d.p); return y0 !== null && Math.abs(y - y0) < 7; }
+  if (d.k === "v") { const x0 = X(d.t); return x0 !== null && Math.abs(x - x0) < 7; }
+  let xs_, ys_;
+  if (d.k === "r") { xs_ = [X(d.a.t), X(d.b.t)]; ys_ = [Y(d.a.p), Y(d.b.p)]; }
+  else { xs_ = [X(d.e.t), X(d.t2)]; ys_ = [Y(d.e.p), Y(d.tp), Y(d.sl)]; }
+  if ([...xs_, ...ys_].includes(null)) return false;
+  return x >= Math.min(...xs_) && x <= Math.max(...xs_) && y >= Math.min(...ys_) && y <= Math.max(...ys_);
+}
+function hit(x, y) {
+  for (let i = drawings.length - 1; i >= 0; i--) {
+    const d = drawings[i], a = anch(d).find(q => Math.hypot(q.x - x, q.y - y) < 10);
+    if (a) return { d, h: a.h };
+    if (inBody(d, x, y)) return { d, h: "body" };
+  }
+  return null;
+}
+// Editar: arrastrar cuerpo o puntos de control
+const rel = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+topBox.addEventListener("pointerdown", e => {
+  if (tool !== "cursor" || e.target.closest("#tools, #props")) return;
+  const [x, y] = rel(e), h = hit(x, y);
+  if (!h) { sel = null; return; }
+  sel = h.d; const m = pt(x, y);
+  drag = { h: h.h, l: m.l, p: m.p, o: JSON.parse(JSON.stringify(h.d)) };
+  chart1.applyOptions({ handleScroll: false, handleScale: false });
+  e.stopPropagation();
+}, true);
+addEventListener("pointermove", e => {
+  if (!drag) return;
+  const [x, y] = rel(e), m = pt(x, y); if (m.l === null || m.p === null) return;
+  const dl = m.l - drag.l, dp = m.p - drag.p, o = drag.o, g = drag.h, d = sel, T = t => sh(t, dl);
+  if (d.k === "h") d.p = o.p + dp;
+  else if (d.k === "v") d.t = T(o.t);
+  else if (d.k === "r") {
+    if (g !== "b") { d.a.t = T(o.a.t); d.a.p = o.a.p + dp; }
+    if (g !== "a") { d.b.t = T(o.b.t); d.b.p = o.b.p + dp; }
+  } else if (g === "tp") d.tp = o.tp + dp;
+  else if (g === "sl") d.sl = o.sl + dp;
+  else if (g === "w") d.t2 = T(o.t2);
+  else { d.e.t = T(o.e.t); d.t2 = T(o.t2); d.e.p = o.e.p + dp; d.tp = o.tp + dp; d.sl = o.sl + dp; }
+});
+addEventListener("pointerup", () => {
+  if (!drag) return; drag = null; save();
+  chart1.applyOptions({ handleScroll: true, handleScale: true });
+});
+
+// Dibujo
+const line = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+function ink(h) { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6 ? "#131722" : "#fff"; }
+function dash(st) { return st === "dashed" ? [8, 5] : st === "dotted" ? [2, 4] : []; }
+function tag(txt, x, y, bg) {
+  ctx.font = "12px system-ui"; const w = ctx.measureText(txt).width + 10;
+  ctx.fillStyle = bg; ctx.fillRect(x, y - 9, w, 18); ctx.fillStyle = bg[0] === "#" ? ink(bg) : "#fff"; ctx.fillText(txt, x + 5, y + 4);
+}
+const sgn = n => (n >= 0 ? "+" : "") + fmt(n);
+function drawOne(d, right) {
+  ctx.lineWidth = d === sel ? 2.5 : 1.5; ctx.strokeStyle = "#2962ff";
+  if (d.k === "h" || d.k === "v") {
+    const c = d.c || "#2962ff";
+    ctx.strokeStyle = c; ctx.lineWidth = (d.w || 1.5) + (d === sel ? 1 : 0); ctx.setLineDash(dash(d.s));
+    if (d.k === "h") { const y = Y(d.p); if (y !== null) { line(0, y, right, y); ctx.setLineDash([]); tag(fmt(d.p), right - 80, y - 11, c); } }
+    else { const x = X(d.t); if (x !== null) line(x, 0, x, 9999); }
+    ctx.setLineDash([]); return;
+  }
+  if (d.k === "r") {
+    const x1 = X(d.a.t), y1 = Y(d.a.p), x2 = X(d.b.t), y2 = Y(d.b.p);
+    if ([x1, y1, x2, y2].includes(null)) return;
+    const up = d.b.p >= d.a.p, col = up ? "41,98,255" : "239,83,80";
+    ctx.fillStyle = `rgba(${col},.18)`; ctx.strokeStyle = `rgb(${col})`;
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1); ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const bars = Math.round(t2l(d.b.t) - t2l(d.a.t)), mins = Math.abs(bars) * ivS() / 60;
+    const dur = `${mins >= 1440 ? Math.floor(mins / 1440) + "d " : ""}${mins % 1440 >= 60 ? Math.floor(mins % 1440 / 60) + "h " : ""}${mins % 60 ? Math.round(mins % 60) + "m" : ""}`;
+    const pct = (d.b.p - d.a.p) / d.a.p * 100;
+    tag(`${sgn(d.b.p - d.a.p)} (${sgn(pct)}%) · ${Math.abs(bars)} velas · ${dur}`, Math.min(x1, x2), y2 + (up ? -14 : 14), `rgb(${col})`);
+    return;
+  }
+  const xa = X(d.e.t), xb = X(d.t2), yE = Y(d.e.p), yT = Y(d.tp), yS = Y(d.sl);
+  if ([xa, xb, yE, yT, yS].includes(null)) return;
+  const x = Math.min(xa, xb), w = Math.abs(xb - xa), k = d.side === "long" ? 1 : -1;
+  const pc = p => k * (p - d.e.p) / d.e.p * 100, rr = Math.abs(d.tp - d.e.p) / (Math.abs(d.e.p - d.sl) || 1);
+  ctx.fillStyle = "rgba(38,166,154,.25)"; ctx.fillRect(x, Math.min(yE, yT), w, Math.abs(yT - yE));
+  ctx.fillStyle = "rgba(239,83,80,.25)"; ctx.fillRect(x, Math.min(yE, yS), w, Math.abs(yS - yE));
+  ctx.strokeStyle = "#9598a1"; line(x, yE, x + w, yE);
+  tag(`${d.side === "long" ? "Largo" : "Corto"} · R/R ${rr.toFixed(2)} · entrada ${fmt(d.e.p)}`, x + 4, yE, "#5d606b");
+  tag(`TP ${fmt(d.tp)} (${sgn(pc(d.tp))}%)`, x + 4, yT + (yT < yE ? 12 : -12), "#26a69a");
+  tag(`SL ${fmt(d.sl)} (${sgn(pc(d.sl))}%)`, x + 4, yS + (yS < yE ? 12 : -12), "#ef5350");
+}
+function drawPaneV(pn) {   // repite las líneas verticales dentro de cada panel de indicador
+  const c = pn.box.querySelector(".pcv"), W = pn.box.clientWidth, H = pn.box.clientHeight, dpr = devicePixelRatio || 1;
+  if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px"; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  let right = W - 64, bottom = H - 26;
+  try { right = W - (pn.chart.priceScale("right").width() || 64); bottom = H - (pn.chart.timeScale().height() || 26); } catch (e) {}
+  g.save(); g.beginPath(); g.rect(0, 0, right, bottom); g.clip(); g.strokeStyle = "#2962ff";
+  drawings.forEach(d => {
+    if (d.k !== "v") return;
+    const x = X(d.t); if (x === null) return;
+    g.strokeStyle = d.c || "#2962ff"; g.setLineDash(dash(d.s)); g.lineWidth = (d.w || 1.5) + (d === sel ? 1 : 0); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, bottom); g.stroke();
+  });
+  g.restore();
+}
+const propsEl = document.getElementById("props"), pColor = document.getElementById("pColor"), pWidth = document.getElementById("pWidth"), pStyle = document.getElementById("pStyle");
+let lastSel = null;
+function syncProps() {   // muestra la barra solo si hay una línea horizontal/vertical seleccionada
+  const show = !!(sel && (sel.k === "h" || sel.k === "v"));
+  if (propsEl.hidden === show) propsEl.hidden = !show;
+  if (sel !== lastSel) { lastSel = sel; if (show) { pColor.value = sel.c || "#2962ff"; pWidth.value = String(sel.w || 1.5); pStyle.value = sel.s || "solid"; } }
+}
+pColor.oninput = () => { if (sel) { sel.c = pColor.value; save(); } };
+pWidth.onchange = () => { if (sel) { sel.w = +pWidth.value; save(); } };
+pStyle.onchange = () => { if (sel) { sel.s = pStyle.value; save(); } };
+let minW = 0;
+function alignScales() {
+  try {
+    const cs = allCharts(), w = Math.max(...cs.map(c => c.priceScale("right").width()));
+    if (w > minW) { minW = w; cs.forEach(c => c.applyOptions({ rightPriceScale: { minimumWidth: minW } })); }
+  } catch (e) {}
+}
+function render() {
+  alignScales();
+  const box = cv.parentElement, W = box.clientWidth, H = box.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px"; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const right = W - pw(); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, right, H - th()); ctx.clip();
+  drawings.forEach(d => {
+    drawOne(d, right);
+    if (d === sel) anch(d).forEach(a => { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#2962ff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(a.x, a.y, 5, 0, 7); ctx.fill(); ctx.stroke(); });
+  });
+  if (pending && mouse && mouse.l !== null) { const pts = [...pending.pts, mouse]; if (pts.length >= 2) drawOne(mk(pending.k, pts), right); }
+  if (tool !== "cursor" && mouse) { ctx.strokeStyle = "rgba(150,150,150,.6)"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]); line(mouse.x, 0, mouse.x, H); line(0, mouse.y, W, mouse.y); ctx.setLineDash([]); }
+  ctx.restore(); tickCd(); panes.forEach(drawPaneV); syncProps(); requestAnimationFrame(render);
+}
+loadDrawings();
+render();
+active.forEach(addPane); renderMenu();
+
+// Reconectar al volver a la pestaña (el celular pausa el WebSocket)
+document.addEventListener("visibilitychange", () => { if (!document.hidden) resync(); });
+addEventListener("online", resync);
+document.getElementById("sym").addEventListener("change", load);
+document.getElementById("tf").addEventListener("change", load);
+load();
+}
+</script>
+</body>
+</html>
