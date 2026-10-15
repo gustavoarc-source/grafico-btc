@@ -112,9 +112,10 @@
       <input type="number" id="vRows" class="vpOnly" min="4" max="200" step="1" style="width:56px" title="Número de niveles de precio">
       <span class="vpOnly" style="font-size:11px;color:var(--mut)">Ancho</span>
       <input type="range" id="vW" class="vpOnly" min="10" max="100" step="5" style="width:70px" title="Ancho máximo de las barras (% del rango)">
-      <span class="vpOnly" style="font-size:11px;color:var(--mut)">Buy</span><input type="color" id="vCb" class="vpOnly" title="Color Taker Buy">
-      <span class="vpOnly" style="font-size:11px;color:var(--mut)">Sell</span><input type="color" id="vCs" class="vpOnly" title="Color Taker Sell">
+      <span class="vpOnly" id="vLb" style="font-size:11px;color:var(--mut)">Buy</span><input type="color" id="vCb" class="vpOnly" title="Color Taker Buy">
+      <span class="vpOnly" id="vLs" style="font-size:11px;color:var(--mut)">Sell</span><input type="color" id="vCs" class="vpOnly" title="Color Taker Sell">
       <span class="vpOnly" style="font-size:11px;color:var(--mut)">Opac.</span><input type="range" id="vO" class="vpOnly" min="10" max="100" step="5" style="width:70px" title="Opacidad de las barras">
+      <select id="vSrc" class="vpOnly" title="Datos del perfil"><option value="vol">Fuente: volumen Taker Buy / Sell</option><option value="pct">Fuente: presión % (velas de 1 min)</option></select>
       <select id="vMode" class="vpOnly" title="Disposición de las barras"><option value="mirror">Espejo: Buy izq. / Sell der.</option><option value="dual-l">Doble barra desde la izquierda</option><option value="dual-r">Doble barra desde la derecha</option></select>
       <button id="lock" type="button" title="Bloquear / desbloquear (bloqueado: no se mueve ni cambia de tamaño)">🔓</button>
     </div>
@@ -211,6 +212,7 @@ const DEFS = {
   vc:   { name: "Velas alcistas / bajistas", type: "sum", kind: "cnt", n: 50, cfg: true, desc: "Cantidad de velas alcistas (cierre > apertura) y bajistas (cierre < apertura) en las últimas N velas. Período, colores y grosor editables" },
   pr:   { name: "Suma retorno % por vela (período editable)", type: "rng", kind: "ret", hist: true, n: 50, cfg: true, desc: "Histograma de la suma de (cierre − apertura) / apertura × 100 de las últimas N velas: verde si es positiva, roja si es negativa. Período y colores editables" },
   pq:   { name: "Suma retornos % positivos / negativos", type: "ret2", n: 50, cfg: true, desc: "Área verde: suma de los retornos % positivos de las últimas N velas. Área roja: suma de los negativos. Período, colores y opacidad editables" },
+  m1:   { name: "Presión % por vela (suma de velas de 1 min)", type: "m1", cfg: true, desc: "Por cada vela del gráfico: suma de los % de subida (verde) y de bajada (rojo) de sus velas de 1 min. Calculada sobre las últimas velas (hasta ~120.000 velas de 1 min). Colores editables" },
   z:    { name: "Z-score (desviación del precio)", type: "z", n: 200, cfg: true, desc: "(cierre − media de N cierres) / desviación estándar muestral, con bandas de ±1, ±2 y ±3. Período, colores y bandas editables" }
 };
 function ensureDef(id) {   // los paneles combinados se identifican como "m:A+B"
@@ -487,8 +489,66 @@ function atrAt(pn, i) {   // ATR de Wilder: primer valor = media de los primeros
   else A[i] = (A[i - 1] * (n - 1) + tr(i)) / n;
   return A[i];
 }
+// ---- Presión % por vela: suma de los % de las velas de 1 min dentro de cada vela del gráfico ----
+const TFSEC = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
+const M = { sym: "", map: new Map(), cl: new Map(), minT: null, maxT: null, loading: false, pending: false, err: false, pct: 0, noMore: false, saveT: null };
+const m1Cap = () => Math.max(30, Math.min(2000, Math.floor(120000 / ((TFSEC[cur.tf] || 60) / 60))));   // nº de velas calculadas: ≤ 120.000 velas de 1 min
+function m1Add(cs) { cs.forEach(c => { M.map.set(c.time, (c.close - c.open) / c.open * 100); M.cl.set(c.time, c.close); if (M.minT === null || c.time < M.minT) M.minT = c.time; if (M.maxT === null || c.time > M.maxT) M.maxT = c.time; }); }
+const m1Panes = () => panes.filter(p => p.def.type === "m1" || (p.subs && p.subs.some(s => s.def.type === "m1")));
+function m1Refresh() { m1Panes().forEach(p => { p.title = paneTitleOf(p.id, p.def); setPane(p); }); }
+const m1Status = () => M.loading ? ` · cargando velas de 1 min… ${M.pct}%` : M.err ? " · error de red (reintenta solo)" : "";
+function m1Save() {
+  clearTimeout(M.saveT); M.saveT = setTimeout(() => {
+    if (!M.sym || !M.map.size) return;
+    const ks = [...M.map.keys()].sort((a, b) => a - b).slice(-200000), out = new Array(ks.length * 3);
+    ks.forEach((k, j) => { out[3 * j] = k; out[3 * j + 1] = M.map.get(k); out[3 * j + 2] = M.cl.get(k); }); idbSet(M.sym + "|m1r|v2", out);
+  }, 2000);
+}
+async function m1Fill(sym) {
+  if (M.sym !== sym) {
+    M.sym = sym; M.map = new Map(); M.cl = new Map(); M.minT = M.maxT = null; M.noMore = false;
+    const s = await idbGet(sym + "|m1r|v2");
+    if (s && M.sym === sym) { for (let k = 0; k + 2 < s.length; k += 3) { M.map.set(s[k], s[k + 1]); M.cl.set(s[k], s[k + 2]); if (M.minT === null || s[k] < M.minT) M.minT = s[k]; if (M.maxT === null || s[k] > M.maxT) M.maxT = s[k]; } }
+  }
+  if (data.length < 2 || cur.sym !== sym) return;
+  const from = data[Math.max(0, data.length - m1Cap())].time, now = Math.floor(Date.now() / 1000), pause = () => new Promise(r => setTimeout(r, 60));
+  if (M.maxT !== null && now - M.maxT > 2592000) { M.map = new Map(); M.cl = new Map(); M.minT = M.maxT = null; M.noMore = false; }   // datos guardados muy viejos: empezar de cero
+  M.err = false; let n = 0;
+  const prog = () => { M.pct = Math.max(0, Math.min(99, Math.round((M.maxT - Math.max(M.minT, from)) / Math.max(1, now - from) * 100))); if (++n % 4 === 0) m1Refresh(); };
+  try {
+    if (M.maxT !== null && now - M.maxT > 120) {   // hueco reciente: se completa hacia adelante
+      let st = (M.maxT + 60) * 1000;
+      for (;;) { const cs = await fetchK(sym, "1m", { startTime: st, limit: 1000 }); if (cur.sym !== sym) return; if (!cs.length) break; m1Add(cs); prog(); if (cs.length < 1000) break; st = cs[cs.length - 1].time * 1000 + 60000; await pause(); }
+    }
+    if (M.minT === null || (M.minT > from && !M.noMore)) {   // historial: de lo más reciente hacia atrás
+      let end = M.minT !== null ? M.minT * 1000 - 1 : Date.now();
+      for (;;) { const cs = await fetchK(sym, "1m", { endTime: end, limit: 1000 }); if (cur.sym !== sym) return; if (!cs.length) { M.noMore = true; break; } m1Add(cs); prog(); if (cs[0].time <= from) break; end = cs[0].time * 1000 - 1; await pause(); }
+    }
+  } catch (e) { M.err = true; }
+  m1Save();
+}
+async function m1Need() {
+  if (!cur.sym || data.length < 2) return;
+  const from = data[Math.max(0, data.length - m1Cap())].time, now = Math.floor(Date.now() / 1000);
+  if (M.sym === cur.sym && M.minT !== null && (M.minT <= from || M.noMore) && M.maxT >= now - 180 && !M.err) return;
+  if (M.loading) { M.pending = true; return; }
+  M.loading = true;
+  try { do { M.pending = false; await m1Fill(cur.sym); } while (M.pending && !M.err); } catch (e) { M.err = true; }
+  M.loading = false; m1Refresh();
+}
+setInterval(async () => {   // mantiene al día la vela en curso y reintenta si hubo error
+  if (!m1Panes().length || !cur.sym || M.loading) return;
+  if (M.sym !== cur.sym || M.err) { m1Need(); return; }
+  try { const cs = await fetchK(cur.sym, "1m", { limit: 3 }); m1Add(cs); m1Panes().forEach(updPane); } catch (e) {}
+}, 15000);
 function valAt(pn, i) {
   const df = pn.def;
+  if (df.type === "m1") {
+    if (!cur.sym || M.sym !== cur.sym || !M.map.size || i < data.length - m1Cap()) return null;
+    const t0 = data[i].time, sec = TFSEC[cur.tf] || 60; let a = 0, b = 0, c = 0;
+    for (let t = t0; t < t0 + sec; t += 60) { const r = M.map.get(t); if (r === undefined) continue; c++; if (r > 0) a += r; else if (r < 0) b += r; }
+    return c ? { a, b } : null;
+  }
   if (df.type === "rng") {
     const n = nOf(pn); if (i < n - 1) return null;
     let a = 0; for (let j = i - n + 1; j <= i; j++) a += df.kind === "ret" ? (data[j].close - data[j].open) / data[j].open * 100 : (data[j].high - data[j].low) / data[j].low * 100;
@@ -515,6 +575,7 @@ function valAt(pn, i) {
   return { a, b };
 }
 function setPane1(pn) {   // las velas sin valor van como "vacías" para mantener el mismo eje que el gráfico
+  if (pn.def.type === "m1") m1Need();
   pn.atr = [];
   const A = [], B = [];
   data.forEach((d, i) => { const v = valAt(pn, i); A.push(v ? (pn.def.hist ? { time: d.time, value: v.a, color: v.a >= 0 ? paneCfg[pn.id].c : paneCfg[pn.id].c2 } : { time: d.time, value: v.a }) : { time: d.time }); if (pn.b) B.push(v ? { time: d.time, value: v.b } : { time: d.time }); });
@@ -526,6 +587,7 @@ function updPane1(pn) {
 }
 function paneColors1(pn) {
   const cf = paneCfg[pn.id];
+  if (cf && pn.def.type === "m1") { pn.a.applyOptions({ color: cf.c }); pn.b.applyOptions({ color: cf.c2 }); return; }
   if (cf && pn.def.hist) { if (data.length) setPane(pn); return; }
   if (cf && pn.def.type === "ret2") {
     const o = cf.o, f = (c, k) => rgba(c, k), z = "rgba(0,0,0,0)";
@@ -545,7 +607,7 @@ function paneColors(pn) { (pn.subs || [pn]).forEach(paneColors1); }
 function mkSeries(chart, id, df, overlay) {   // crea las series de un indicador; overlay = escala propia oculta (2.º indicador de un panel combinado)
   if (overlay) { const real = chart; chart = new Proxy(real, { get(t, k) { if (typeof k === "string" && /^add\w+Series$/.test(k)) return o => t[k]({ ...o, priceScaleId: "ov" }); const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } }); real.priceScale("ov").applyOptions({ scaleMargins: { top: 0.15, bottom: 0.15 }, borderVisible: false }); }
   let a, b;
-  if (df.type === "bar") { a = chart.addHistogramSeries({ priceFormat: pf }); b = chart.addHistogramSeries({ priceFormat: pf }); }
+  if (df.type === "bar" || df.type === "m1") { a = chart.addHistogramSeries({ priceFormat: pf }); b = chart.addHistogramSeries({ priceFormat: pf }); }
   else if (df.type === "z") {   // área desde 0: color 1 sobre la media, color 2 bajo la media; fondo transparente para ver las bandas
     const cf = paneCfg[id];
     chart.applyOptions({ layout: { background: { color: "rgba(0,0,0,0)" } }, grid: { vertLines: { visible: false }, horzLines: { visible: false } } });
@@ -578,6 +640,7 @@ function legendTxt(id, df, a, b, p) {   // texto de leyenda de un indicador dent
   if (!x || x.value === undefined) return null;
   if (!b) return `${df.name}${n} · ${fmt(x.value, 2)}${df.type === "rng" ? "%" : ""}`;
   if (!y || y.value === undefined) return null;
+  if (df.type === "m1") return `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
   if (df.type === "ret2") return `${df.name}${n} · +${fmt(x.value, 2)}% / ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
   const buy = x.value, sell = df.type === "bar" ? -y.value : y.value;
   if (df.kind === "cnt") return `${df.name}${n} · Alcistas ${fmt(buy, 0)} · Bajistas ${fmt(sell, 0)}`;
@@ -605,6 +668,7 @@ function addPane(id) {
     const x = p.seriesData && p.seriesData.get(a), y = p.seriesData && b ? p.seriesData.get(b) : null;
     if (!b) { if (x && x.value !== undefined) pn.legend.textContent = `${pn.title}  ·  ${fmt(x.value, 2)}${df.type === "rng" ? "%" : ""}`; return; }
     if (!x || !y || x.value === undefined || y.value === undefined) return;
+    if (df.type === "m1") { pn.legend.textContent = `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
     if (df.type === "ret2" && x && y && x.value !== undefined && y.value !== undefined) { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Positivos +${fmt(x.value, 2)}% · Negativos ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
     const buy = x.value, sell = df.type === "bar" ? -y.value : y.value;
     if (df.kind === "cnt") { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Alcistas ${fmt(buy, 0)} · Bajistas ${fmt(sell, 0)} · Diferencia ${fmt(buy - sell, 0)}`; return; }
@@ -685,7 +749,7 @@ function emaApply(n) {   // crea, actualiza o quita la serie de la EMA n según 
   emaSeries[n] = chart1.addLineSeries(opt);
   if (data.length) emaSeries[n].setData(emaData(n));
 }
-const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
+const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, m1: { c: "#26a69a", c2: "#ef5350" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
 try { const sv = JSON.parse(localStorage.getItem("btcPaneCfg") || "{}"); Object.keys(paneCfg).forEach(k => { if (sv[k] && ((k !== "z" && k !== "pr") || sv[k].c2 !== undefined)) Object.assign(paneCfg[k], sv[k]); }); } catch (e) {}
 const savePaneCfg = () => { try { localStorage.setItem("btcPaneCfg", JSON.stringify(paneCfg)); } catch (e) {} commit(); };
 const nOf = pn => (paneCfg[pn.id] ? paneCfg[pn.id].n : pn.def.n);
@@ -694,6 +758,7 @@ function paneTitleOf(id, df) {
   if (df.type === "bar") return "Taker por vela · Buy (↑) / Sell (↓) · BTC";
   if (df.type === "atr") return `ATR (${paneCfg[id].n}) · volatilidad`;
   if (df.type === "z") return `Z-score (${paneCfg[id].n}) · desviaciones estándar respecto a la media`;
+  if (df.type === "m1") return `Presión % por vela · suma de los % de sus velas de 1 min: subidas (↑) / bajadas (↓)${m1Status()}`;
   if (df.type === "ret2") return `Suma de ${paneCfg[id].n} velas de los retornos % positivos (verde) y negativos (rojo)`;
   if (df.kind === "ret") return `Suma de ${paneCfg[id].n} velas del retorno % = (cierre − apertura) / apertura`;
   if (df.type === "rng") return `Suma de ${paneCfg[id].n} velas del rango % = (máx − mín) / mín`;
@@ -711,9 +776,9 @@ function toggleInd(id) {
 }
 const menu = document.getElementById("ind");
 function pcfgHtml(id) {
-  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq", hasO = id === "pq", hasW = id !== "pr", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
-  const t1 = isZ || id === "pr" || id === "pq" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
-  return `<div class="cfg pcfg" data-pid="${id}"><label style="font-size:12px;color:var(--mut)">Período <input type="number" class="pn" min="2" max="1000" value="${c.n}" style="width:64px"></label>` +
+  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq" || id === "m1", hasO = id === "pq", hasW = id !== "pr" && id !== "m1", hasN = id !== "m1", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
+  const t1 = id === "m1" ? "Color subidas" : isZ || id === "pr" || id === "pq" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "m1" ? "Color bajadas" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
+  return `<div class="cfg pcfg" data-pid="${id}">${hasN ? `<label style="font-size:12px;color:var(--mut)">Período <input type="number" class="pn" min="2" max="1000" value="${c.n}" style="width:64px"></label>` : ""}` +
     `<input type="color" class="pc" value="${c.c}" title="${t1}">` + (two ? `<input type="color" class="pc2" value="${c.c2}" title="${t2}">` : "") +
     (hasW ? `<select class="pw">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select>` : "") +
     (hasO ? `<label style="font-size:12px;color:var(--mut)">Opacidad <input type="number" class="po" min="0" max="100" step="5" value="${Math.round(c.o * 100)}" style="width:54px">%</label>` : "") +
@@ -862,7 +927,7 @@ document.getElementById("sym").addEventListener("change", loadDrawings);
 function mk(k, pts) {
   const s = q => ({ t: q.t, p: q.p });
   if (k === "ruler") return { k: "r", a: s(pts[0]), b: s(pts[1]) };
-  if (k === "vp") return { k: "vp", a: { t: pts[0].t }, b: { t: pts[1].t }, rows: 24, w: 45, o: 75, cb: "#26a69a", cs: "#ef5350", mode: "mirror" };
+  if (k === "vp") return { k: "vp", src: "vol", a: { t: pts[0].t }, b: { t: pts[1].t }, rows: 24, w: 45, o: 75, cb: "#26a69a", cs: "#ef5350", mode: "mirror" };
   if (k === "rect") return { k: "rc", a: s(pts[0]), b: s(pts[1]), c: "#2962ff", f: "#2962ff", o: 20 };
   const e = pts[0], c = pts[1];
   return { k: "pos", side: k, e: s(e), t2: c.t, tp: c.p, sl: pts[2] ? pts[2].p : 2 * e.p - c.p };
@@ -1019,7 +1084,66 @@ function vpSource(d, tL, tR) {
   }
   return e && e.st === "ok" ? { cs: e.cs, sec, key: key + "|" + e.at } : null;
 }
+// ---- Perfil de presión %: suma de los % de subida / bajada de las velas de 1 min por nivel de precio ----
+const M1VP_MAX = 7200000, m1vp = new Map();   // máx. 120.000 velas de 1 min (~83 días) por perfil
+async function m1vpLoad(e, sym, from, to) {
+  try {
+    let st = from * 1000;
+    for (;;) {
+      const cs = await fetchK(sym, "1m", { startTime: st, endTime: to * 1000, limit: 1000 }); if (!cs.length) break;
+      cs.forEach(c => { e.R.set(c.time, (c.close - c.open) / c.open * 100); e.C.set(c.time, c.close); if (c.time > e.maxT) e.maxT = c.time; });
+      e.n = e.R.size; e.pct = Math.min(99, Math.round((e.maxT - e.from) / Math.max(1, e.to - e.from) * 100));
+      if (cs.length < 1000 || cs[cs.length - 1].time >= to - 60) break;
+      st = cs[cs.length - 1].time * 1000 + 60000; await new Promise(r => setTimeout(r, 60));
+    }
+    e.st = "ok"; e.fails = 0; e.at = Date.now(); e.pct = 100;
+    if (e.to < Date.now() / 1000 - 3600 && e.R.size > 3000) { const ks = [...e.R.keys()], out = new Array(ks.length * 3); ks.forEach((k, j) => { out[3 * j] = k; out[3 * j + 1] = e.R.get(k); out[3 * j + 2] = e.C.get(k); }); idbSet(`${sym}|m1vp|${e.from}|${e.to}`, out); }
+  } catch (err) { e.st = "err"; e.fails = (e.fails || 0) + 1; e.at = Date.now(); }
+}
+function m1vpSource(d, tL, tR) {
+  const sym = cur.sym; if (!sym) return null;
+  const now = Date.now(), nowS = now / 1000;
+  if (M.sym === sym && M.minT !== null && M.minT <= tL && M.maxT >= Math.min(tR, nowS - 180)) return { R: M.map, C: M.cl, key: `M|${M.maxT}|${M.map.size}`, done: true, pct: 100 };   // ya descargado por el indicador
+  const key = `${sym}|${tL}|${tR}`; let e = m1vp.get(key); const live = tR >= nowS - 180;
+  const stale = !e || (e.st === "err" && now - e.at > Math.min(60000, 5000 * 2 ** ((e.fails || 1) - 1))) || (e.st === "load" && now - e.at > 120000) || (live && e.st === "ok" && now - e.at > 60000);
+  if (stale && !drag && drawings.includes(d)) {
+    if (!e) {
+      e = { st: "load", R: new Map(), C: new Map(), at: now, from: tL, to: tR, maxT: tL - 60, n: 0, pct: 0 }; m1vp.set(key, e); if (m1vp.size > 12) m1vp.delete(m1vp.keys().next().value);
+      const ee = e; idbGet(`${sym}|m1vp|${tL}|${tR}`).then(s => {
+        if (s && s.length >= 9 && ee.st === "load") { for (let k = 0; k + 2 < s.length; k += 3) { ee.R.set(s[k], s[k + 1]); ee.C.set(s[k], s[k + 2]); if (s[k] > ee.maxT) ee.maxT = s[k]; } ee.n = ee.R.size; ee.st = "ok"; ee.at = Date.now(); ee.pct = 100; }
+        else m1vpLoad(ee, sym, tL, tR);
+      }).catch(() => m1vpLoad(ee, sym, tL, tR));
+    } else { e.at = now; e.st = "load"; m1vpLoad(e, sym, live && e.maxT > e.from ? e.maxT - 120 : tL, tR); }
+  }
+  return e && e.n ? { R: e.R, C: e.C, key: key + "|" + e.n + "|" + e.maxT, done: e.st === "ok", pct: e.pct } : null;
+}
+function vpCalcPct(d) {
+  const tR = Math.max(d.a.t, d.b.t), tL0 = Math.min(d.a.t, d.b.t), tL = Math.max(tL0, tR - M1VP_MAX), src = m1vpSource(d, tL, tR);
+  const key = ["p", tL, tR, d.rows, src ? src.key : "-"].join("|"), c = vpCache.get(d);
+  if (c && c.key === key) return c.res;
+  let res = null;
+  if (src) {
+    const E = []; let lo = Infinity, hi = -Infinity;
+    for (let t = Math.floor(tL / 60) * 60; t < tR; t += 60) {
+      const r = src.R.get(t); if (r === undefined) continue; const cl = src.C.get(t), op = cl / (1 + r / 100);
+      E.push(r, op, cl); lo = Math.min(lo, op, cl); hi = Math.max(hi, op, cl);
+    }
+    if (E.length && hi > lo) {
+      const R = d.rows, step = (hi - lo) / R, up = new Array(R).fill(0), dn = new Array(R).fill(0);
+      for (let j = 0; j < E.length; j += 3) {
+        const r = E[j], bl = Math.min(E[j + 1], E[j + 2]), bh = Math.max(E[j + 1], E[j + 2]), arr = r > 0 ? up : dn, v = Math.abs(r);
+        if (r === 0) continue;
+        if (bh - bl < step * 1e-6) { arr[Math.max(0, Math.min(R - 1, Math.floor((bl - lo) / step)))] += v; continue; }   // el cuerpo cabe en un nivel
+        const b0 = Math.max(0, Math.floor((bl - lo) / step)), b1 = Math.min(R - 1, Math.floor((bh - lo) / step));
+        for (let b = b0; b <= b1; b++) { const l = Math.max(bl, lo + b * step), u = Math.min(bh, lo + (b + 1) * step); if (u > l) arr[b] += v * (u - l) / (bh - bl); }   // el % se reparte a lo largo del cuerpo
+      }
+      res = { lo, hi, step, buy: up, sell: dn, max: Math.max(...up, ...dn) || 1, tb: up.reduce((a, b) => a + b, 0), ts: dn.reduce((a, b) => a + b, 0), fine: src.done, pct: true, load: src.pct, clipped: tL > tL0 };
+    }
+  }
+  vpCache.set(d, { key, res }); return res;
+}
 function vpCalc(d) {   // volumen Taker Buy y Taker Sell por nivel de precio, dentro del rango (por separado)
+  if (d.src === "pct") return vpCalcPct(d);
   const n = data.length, tL = Math.min(d.a.t, d.b.t), tR = Math.max(d.a.t, d.b.t), src = vpSource(d, tL, tR);
   const key = [tL, tR, d.rows, src ? src.key : n + "|" + (n ? data[n - 1].vol : 0)].join("|"), c = vpCache.get(d);
   if (c && c.key === key) return c.res;
@@ -1057,9 +1181,11 @@ function drawVP(d, right) {
     else { const r = d.mode === "dual-r", hh = h / 2; rb = [r ? xR - bl : xL, y1, bl, hh]; rs = [r ? xR - sl : xL, y1 + hh, sl, hh]; }   // dos barras por nivel
     ctx.fillStyle = rgba(d.cb, op); ctx.fillRect(...rb); ctx.fillStyle = rgba(d.cs, op); ctx.fillRect(...rs);
     const lo = res.lo + i * res.step, hi = lo + res.step;
-    vpRects.push({ d, r: rb, t: "Taker Buy", v: res.buy[i], c: d.cb, lo, hi }, { d, r: rs, t: "Taker Sell", v: res.sell[i], c: d.cs, lo, hi });
+    const P = res.pct, net = res.buy[i] - res.sell[i];
+    vpRects.push({ d, r: rb, t: P ? "Subidas" : "Taker Buy", v: res.buy[i], c: d.cb, lo, hi, pct: P, net }, { d, r: rs, t: P ? "Bajadas" : "Taker Sell", v: res.sell[i], c: d.cs, lo, hi, pct: P, net });
   }
-  tag(`Buy ${fmt(res.tb, 0)} · Sell ${fmt(res.ts, 0)} BTC${res.fine ? "" : " · cargando…"}`, xL0 + 4, yT - 12, "#5d606b");
+  if (res.pct) tag(`Subidas +${fmt(res.tb, 1)}% · Bajadas −${fmt(res.ts, 1)}% · Neto ${sgn(res.tb - res.ts)}%${res.clipped ? " · últimos 83 días" : ""}${res.fine ? "" : ` · cargando ${res.load || 0}%…`}`, xL0 + 4, yT - 12, "#5d606b");
+  else tag(`Buy ${fmt(res.tb, 0)} · Sell ${fmt(res.ts, 0)} BTC${res.fine ? "" : " · cargando…"}`, xL0 + 4, yT - 12, "#5d606b");
 }
 topBox.addEventListener("pointermove", e => { const [x, y] = rel(e); hoverPt = { x, y }; }, true);
 topBox.addEventListener("pointerleave", () => { hoverPt = null; });
@@ -1152,7 +1278,7 @@ function drawPaneV(pn) {   // repite las líneas verticales dentro de cada panel
 }
 const propsEl = document.getElementById("props"), pColor = document.getElementById("pColor"), pWidth = document.getElementById("pWidth"), pStyle = document.getElementById("pStyle");
 let lastSel = null;
-const vRows = document.getElementById("vRows"), vW = document.getElementById("vW"), vCb = document.getElementById("vCb"), vCs = document.getElementById("vCs"), vO = document.getElementById("vO"), vMode = document.getElementById("vMode");
+const vRows = document.getElementById("vRows"), vW = document.getElementById("vW"), vCb = document.getElementById("vCb"), vCs = document.getElementById("vCs"), vO = document.getElementById("vO"), vMode = document.getElementById("vMode"), vSrc = document.getElementById("vSrc"), vLb = document.getElementById("vLb"), vLs = document.getElementById("vLs");
 const pFill = document.getElementById("pFill"), pOp = document.getElementById("pOp"), pOpV = document.getElementById("pOpV"), pBo = document.getElementById("pBo"), pBoV = document.getElementById("pBoV");
 const lockBtn = document.getElementById("lock");
 function syncLock() {
@@ -1174,7 +1300,7 @@ function syncProps() {
       propsEl.classList.toggle("rc", sel.k === "rc");
       propsEl.classList.toggle("nostyle", sel.k === "r" || sel.k === "pos" || sel.k === "vp");
       propsEl.classList.toggle("vp", sel.k === "vp");
-      if (sel.k === "vp") { vRows.value = sel.rows; vW.value = sel.w; vCb.value = sel.cb; vCs.value = sel.cs; vO.value = sel.o; vMode.value = sel.mode; }
+      if (sel.k === "vp") { vRows.value = sel.rows; vW.value = sel.w; vCb.value = sel.cb; vCs.value = sel.cs; vO.value = sel.o; vMode.value = sel.mode; const pc = sel.src === "pct"; vSrc.value = pc ? "pct" : "vol"; vLb.textContent = pc ? "Sube" : "Buy"; vLs.textContent = pc ? "Baja" : "Sell"; vMode.options[0].text = pc ? "Espejo: Subidas izq. / Bajadas der." : "Espejo: Buy izq. / Sell der."; }
     }
   }
 }
@@ -1183,6 +1309,7 @@ vW.oninput = () => { if (sel) { sel.w = +vW.value; save(); } };
 vCb.oninput = () => { if (sel) { sel.cb = vCb.value; save(); } };
 vCs.oninput = () => { if (sel) { sel.cs = vCs.value; save(); } };
 vO.oninput = () => { if (sel) { sel.o = +vO.value; save(); } };
+vSrc.onchange = () => { if (sel) { sel.src = vSrc.value; vpCache.delete(sel); save(); } };
 vMode.onchange = () => { if (sel) { sel.mode = vMode.value; save(); } };
 pFill.oninput = () => { if (sel) { sel.f = pFill.value; save(); } };
 pBo.oninput = () => { if (sel) { sel.bo = +pBo.value; pBoV.textContent = pBo.value + "%"; save(); } };
@@ -1216,7 +1343,7 @@ function render() {
   if (tool !== "cursor" && mouse) { ctx.strokeStyle = "rgba(150,150,150,.6)"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]); line(mouse.x, 0, mouse.x, H); if (!mouse.pn) line(0, mouse.y, W, mouse.y); ctx.setLineDash([]); }
   if (hoverPt) {   // cantidad al acercar el cursor a una barra
     const q = vpRects.find(z => hoverPt.x >= z.r[0] && hoverPt.x <= z.r[0] + z.r[2] && hoverPt.y >= z.r[1] && hoverPt.y <= z.r[1] + z.r[3]);
-    if (q) { const txt = `${q.t}: ${fmt(q.v, 2)} BTC · ${fmt(q.lo, 0)}–${fmt(q.hi, 0)}`; ctx.font = "12px system-ui"; tag(txt, Math.min(hoverPt.x + 12, right - ctx.measureText(txt).width - 14), hoverPt.y - 14, q.c); }
+    if (q) { const txt = q.pct ? `${q.t}: ${q.t === "Bajadas" ? "−" : "+"}${fmt(q.v, 2)}% · neto del nivel ${sgn(q.net)}% · ${fmt(q.lo, 0)}–${fmt(q.hi, 0)}` : `${q.t}: ${fmt(q.v, 2)} BTC · ${fmt(q.lo, 0)}–${fmt(q.hi, 0)}`; ctx.font = "12px system-ui"; tag(txt, Math.min(hoverPt.x + 12, right - ctx.measureText(txt).width - 14), hoverPt.y - 14, q.c); }
   }
   ctx.restore(); tickCd(); panes.forEach(drawPaneV); panes.forEach(drawZBands); syncProps(); requestAnimationFrame(render);
 }
