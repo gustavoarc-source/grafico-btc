@@ -213,6 +213,8 @@ const DEFS = {
   pr:   { name: "Suma retorno % por vela (período editable)", type: "rng", kind: "ret", hist: true, n: 50, cfg: true, desc: "Histograma de la suma de (cierre − apertura) / apertura × 100 de las últimas N velas: verde si es positiva, roja si es negativa. Período y colores editables" },
   pq:   { name: "Suma retornos % positivos / negativos", type: "ret2", n: 50, cfg: true, desc: "Área verde: suma de los retornos % positivos de las últimas N velas. Área roja: suma de los negativos. Período, colores y opacidad editables" },
   m1:   { name: "Presión % por vela (suma de velas de 1 min)", type: "m1", cfg: true, desc: "Por cada vela del gráfico: suma de los % de subida (verde) y de bajada (rojo) de sus velas de 1 min. Calculada sobre las últimas velas (hasta ~120.000 velas de 1 min). Colores editables" },
+  m1s:  { name: "Suma presión % (período editable)", type: "sum", kind: "m1s", n: 50, cfg: true, desc: "Suma de las últimas N velas de la presión % de 1 min: subidas (área) y bajadas (línea). Período, colores y grosor editables" },
+  m1d:  { name: "Delta presión % (desequilibrio normalizado)", type: "m1d", hist: true, n: 21, cfg: true, desc: "(subidas − bajadas) / (subidas + bajadas) de las últimas N velas, de −100 % a +100 %. Verde si predominan las subidas, rojo si las bajadas. Período y colores editables" },
   z:    { name: "Z-score (desviación del precio)", type: "z", n: 200, cfg: true, desc: "(cierre − media de N cierres) / desviación estándar muestral, con bandas de ±1, ±2 y ±3. Período, colores y bandas editables" }
 };
 function ensureDef(id) {   // los paneles combinados se identifican como "m:A+B"
@@ -494,7 +496,26 @@ const TFSEC = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 
 const M = { sym: "", map: new Map(), cl: new Map(), minT: null, maxT: null, loading: false, pending: false, err: false, pct: 0, noMore: false, saveT: null };
 const m1Cap = () => Math.max(30, Math.min(2000, Math.floor(120000 / ((TFSEC[cur.tf] || 60) / 60))));   // nº de velas calculadas: ≤ 120.000 velas de 1 min
 function m1Add(cs) { cs.forEach(c => { M.map.set(c.time, (c.close - c.open) / c.open * 100); M.cl.set(c.time, c.close); if (M.minT === null || c.time < M.minT) M.minT = c.time; if (M.maxT === null || c.time > M.maxT) M.maxT = c.time; }); }
-const m1Panes = () => panes.filter(p => p.def.type === "m1" || (p.subs && p.subs.some(s => s.def.type === "m1")));
+const isM1 = df => df.type === "m1" || df.kind === "m1s" || df.type === "m1d";
+const m1Panes = () => panes.filter(p => isM1(p.def) || (p.subs && p.subs.some(s => isM1(s.def))));
+function m1Prep(pn) {   // presión de cada vela (subidas U, bajadas D, nº de minutos C) y sumas acumuladas para ventanas de N velas
+  const n = data.length, sec = TFSEC[cur.tf] || 60, PU = new Float64Array(n + 1), PD = new Float64Array(n + 1), PC = new Float64Array(n + 1), lo = n - m1Cap();
+  for (let i = 0; i < n; i++) {
+    const w = i >= lo && M.sym === cur.sym ? m1Candle(data[i].time, sec) : [0, 0, 0];
+    PU[i + 1] = PU[i] + w[0]; PD[i + 1] = PD[i] + w[1]; PC[i + 1] = PC[i] + w[2];
+  }
+  pn.mp = { n, t0: n ? data[0].time : 0, PU, PD, PC };
+}
+function m1Candle(t0, sec) { let u = 0, d = 0, c = 0; for (let t = t0; t < t0 + sec; t += 60) { const r = M.map.get(t); if (r === undefined) continue; c++; if (r > 0) u += r; else if (r < 0) d -= r; } return [u, d, c]; }
+function m1Win(pn, i) {   // suma de las N últimas velas que terminan en la vela i (los minutos sin datos no cuentan)
+  const n = data.length; if (!n || !M.map.size || M.sym !== cur.sym) return null;
+  if (!pn.mp || pn.mp.n !== n || pn.mp.t0 !== data[0].time) m1Prep(pn);
+  const N = nOf(pn), P = pn.mp;
+  if (i < n - m1Cap() + N - 1) return null;
+  if (i === n - 1) { const w = m1Candle(data[i].time, TFSEC[cur.tf] || 60); P.PU[n] = P.PU[n - 1] + w[0]; P.PD[n] = P.PD[n - 1] + w[1]; P.PC[n] = P.PC[n - 1] + w[2]; }   // la vela en curso se recalcula en vivo
+  const j = i + 1 - N, c = P.PC[i + 1] - P.PC[j];
+  return c > 0 ? { u: P.PU[i + 1] - P.PU[j], d: P.PD[i + 1] - P.PD[j] } : null;
+}
 function m1Refresh() { m1Panes().forEach(p => { p.title = paneTitleOf(p.id, p.def); setPane(p); }); }
 const m1Status = () => M.loading ? ` · cargando velas de 1 min… ${M.pct}%` : M.err ? " · error de red (reintenta solo)" : "";
 function m1Save() {
@@ -549,6 +570,8 @@ function valAt(pn, i) {
     for (let t = t0; t < t0 + sec; t += 60) { const r = M.map.get(t); if (r === undefined) continue; c++; if (r > 0) a += r; else if (r < 0) b += r; }
     return c ? { a, b } : null;
   }
+  if (df.kind === "m1s") { const w = m1Win(pn, i); return w ? { a: w.u, b: w.d } : null; }
+  if (df.type === "m1d") { const w = m1Win(pn, i); if (!w) return null; const t = w.u + w.d; return { a: t > 0 ? (w.u - w.d) / t * 100 : 0 }; }
   if (df.type === "rng") {
     const n = nOf(pn); if (i < n - 1) return null;
     let a = 0; for (let j = i - n + 1; j <= i; j++) a += df.kind === "ret" ? (data[j].close - data[j].open) / data[j].open * 100 : (data[j].high - data[j].low) / data[j].low * 100;
@@ -575,7 +598,7 @@ function valAt(pn, i) {
   return { a, b };
 }
 function setPane1(pn) {   // las velas sin valor van como "vacías" para mantener el mismo eje que el gráfico
-  if (pn.def.type === "m1") m1Need();
+  if (isM1(pn.def)) { pn.mp = null; m1Need(); }
   pn.atr = [];
   const A = [], B = [];
   data.forEach((d, i) => { const v = valAt(pn, i); A.push(v ? (pn.def.hist ? { time: d.time, value: v.a, color: v.a >= 0 ? paneCfg[pn.id].c : paneCfg[pn.id].c2 } : { time: d.time, value: v.a }) : { time: d.time }); if (pn.b) B.push(v ? { time: d.time, value: v.b } : { time: d.time }); });
@@ -618,7 +641,7 @@ function mkSeries(chart, id, df, overlay) {   // crea las series de un indicador
   }
   else if (df.hist) {
     const cf = paneCfg[id];
-    a = chart.addHistogramSeries({ color: cf.c, priceFormat: pf, priceLineVisible: false }); b = null;
+    a = chart.addHistogramSeries({ color: cf.c, priceFormat: pf, priceLineVisible: false, ...(df.type === "m1d" ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: -100, maxValue: 100 } }) } : {}) }); b = null;
   }
   else if (df.type === "ret2") {
     const base = { baseValue: { type: "price", price: 0 }, priceFormat: pf, priceLineVisible: false, lineWidth: 2 };
@@ -638,8 +661,9 @@ function legendTxt(id, df, a, b, p) {   // texto de leyenda de un indicador dent
   const sd = p.seriesData; if (!sd) return null;
   const x = sd.get(a), y = b ? sd.get(b) : null, n = paneCfg[id] ? ` (${paneCfg[id].n})` : "";
   if (!x || x.value === undefined) return null;
-  if (!b) return `${df.name}${n} · ${fmt(x.value, 2)}${df.type === "rng" ? "%" : ""}`;
+  if (!b) return `${df.name}${n} · ${fmt(x.value, 2)}${df.type === "rng" || df.type === "m1d" ? "%" : ""}`;
   if (!y || y.value === undefined) return null;
+  if (df.kind === "m1s") return `${df.name}${n} · Subidas +${fmt(x.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value - y.value, 2)}%`;
   if (df.type === "m1") return `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
   if (df.type === "ret2") return `${df.name}${n} · +${fmt(x.value, 2)}% / ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
   const buy = x.value, sell = df.type === "bar" ? -y.value : y.value;
@@ -666,8 +690,9 @@ function addPane(id) {
     syncCross(chart, p);
     if (subs) { const t = subs.map(sb => legendTxt(sb.id, sb.def, sb.a, sb.b, p)).filter(Boolean); if (t.length) pn.legend.textContent = t.join("   |   "); return; }
     const x = p.seriesData && p.seriesData.get(a), y = p.seriesData && b ? p.seriesData.get(b) : null;
-    if (!b) { if (x && x.value !== undefined) pn.legend.textContent = `${pn.title}  ·  ${fmt(x.value, 2)}${df.type === "rng" ? "%" : ""}`; return; }
+    if (!b) { if (x && x.value !== undefined) pn.legend.textContent = `${pn.title}  ·  ${fmt(x.value, 2)}${df.type === "rng" || df.type === "m1d" ? "%" : ""}`; return; }
     if (!x || !y || x.value === undefined || y.value === undefined) return;
+    if (df.kind === "m1s") { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Subidas +${fmt(x.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value - y.value, 2)}%`; return; }
     if (df.type === "m1") { pn.legend.textContent = `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
     if (df.type === "ret2" && x && y && x.value !== undefined && y.value !== undefined) { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Positivos +${fmt(x.value, 2)}% · Negativos ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
     const buy = x.value, sell = df.type === "bar" ? -y.value : y.value;
@@ -749,7 +774,7 @@ function emaApply(n) {   // crea, actualiza o quita la serie de la EMA n según 
   emaSeries[n] = chart1.addLineSeries(opt);
   if (data.length) emaSeries[n].setData(emaData(n));
 }
-const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, m1: { c: "#26a69a", c2: "#ef5350" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
+const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, m1: { c: "#26a69a", c2: "#ef5350" }, m1s: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 }, m1d: { n: 21, c: "#26a69a", c2: "#ef5350" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
 try { const sv = JSON.parse(localStorage.getItem("btcPaneCfg") || "{}"); Object.keys(paneCfg).forEach(k => { if (sv[k] && ((k !== "z" && k !== "pr") || sv[k].c2 !== undefined)) Object.assign(paneCfg[k], sv[k]); }); } catch (e) {}
 const savePaneCfg = () => { try { localStorage.setItem("btcPaneCfg", JSON.stringify(paneCfg)); } catch (e) {} commit(); };
 const nOf = pn => (paneCfg[pn.id] ? paneCfg[pn.id].n : pn.def.n);
@@ -758,6 +783,8 @@ function paneTitleOf(id, df) {
   if (df.type === "bar") return "Taker por vela · Buy (↑) / Sell (↓) · BTC";
   if (df.type === "atr") return `ATR (${paneCfg[id].n}) · volatilidad`;
   if (df.type === "z") return `Z-score (${paneCfg[id].n}) · desviaciones estándar respecto a la media`;
+  if (df.kind === "m1s") return `Suma de ${paneCfg[id].n} velas de la presión % de 1 min: subidas (área) / bajadas (línea)${m1Status()}`;
+  if (df.type === "m1d") return `Delta presión % (${paneCfg[id].n}) · (subidas − bajadas) / (subidas + bajadas)${m1Status()}`;
   if (df.type === "m1") return `Presión % por vela · suma de los % de sus velas de 1 min: subidas (↑) / bajadas (↓)${m1Status()}`;
   if (df.type === "ret2") return `Suma de ${paneCfg[id].n} velas de los retornos % positivos (verde) y negativos (rojo)`;
   if (df.kind === "ret") return `Suma de ${paneCfg[id].n} velas del retorno % = (cierre − apertura) / apertura`;
@@ -776,9 +803,9 @@ function toggleInd(id) {
 }
 const menu = document.getElementById("ind");
 function pcfgHtml(id) {
-  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq" || id === "m1", hasO = id === "pq", hasW = id !== "pr" && id !== "m1", hasN = id !== "m1", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
-  const t1 = id === "m1" ? "Color subidas" : isZ || id === "pr" || id === "pq" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "m1" ? "Color bajadas" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
-  return `<div class="cfg pcfg" data-pid="${id}">${hasN ? `<label style="font-size:12px;color:var(--mut)">Período <input type="number" class="pn" min="2" max="1000" value="${c.n}" style="width:64px"></label>` : ""}` +
+  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq" || id === "m1" || id === "m1s" || id === "m1d", hasO = id === "pq", hasW = id !== "pr" && id !== "m1" && id !== "m1d", hasN = id !== "m1", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
+  const t1 = id === "m1" ? "Color subidas" : id === "m1s" ? "Color subidas (área)" : isZ || id === "pr" || id === "pq" || id === "m1d" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "m1" ? "Color bajadas" : id === "m1s" ? "Color bajadas (línea)" : id === "m1d" ? "Color negativo (rojo)" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
+  return `<div class="cfg pcfg" data-pid="${id}">${hasN ? `<label style="font-size:12px;color:var(--mut)">Período <input type="number" class="pn" min="${id === "m1d" ? 1 : 2}" max="1000" value="${c.n}" style="width:64px"></label>` : ""}` +
     `<input type="color" class="pc" value="${c.c}" title="${t1}">` + (two ? `<input type="color" class="pc2" value="${c.c2}" title="${t2}">` : "") +
     (hasW ? `<select class="pw">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select>` : "") +
     (hasO ? `<label style="font-size:12px;color:var(--mut)">Opacidad <input type="number" class="po" min="0" max="100" step="5" value="${Math.round(c.o * 100)}" style="width:54px">%</label>` : "") +
@@ -822,7 +849,7 @@ indList.addEventListener("input", e => {   // período, color, grosor y estilo d
   const cf = e.target.closest(".pcfg"); if (!cf) return;
   const id = cf.dataset.pid, c = paneCfg[id], t = e.target.classList, pn = null;
   if (t.contains("pc")) c.c = e.target.value; else if (t.contains("pc2")) c.c2 = e.target.value; else if (t.contains("pb")) c.b = e.target.checked; else if (t.contains("pw")) c.w = +e.target.value; else if (t.contains("ps")) c.s = e.target.value; else if (t.contains("po")) c.o = Math.max(0, Math.min(100, +e.target.value || 0)) / 100;
-  else if (t.contains("pn")) { const v = Math.max(2, Math.min(1000, Math.round(+e.target.value) || c.n)); if (v === c.n) return; c.n = v; }
+  else if (t.contains("pn")) { const v = Math.max(id === "m1d" ? 1 : 2, Math.min(1000, Math.round(+e.target.value) || c.n)); if (v === c.n) return; c.n = v; }
   panes.filter(q => q.id === id || (q.subs && q.subs.some(sb => sb.id === id))).forEach(q => { q.title = paneTitleOf(q.id, q.def); paneColors(q); if (t.contains("pn")) setPane(q); q.legend.textContent = q.title; });
   savePaneCfg();
 });
