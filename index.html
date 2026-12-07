@@ -74,6 +74,7 @@
   #props.nostyle .lnOnly { display:none; }
   #props .vpOnly { display:none; } #props.vp .vpOnly { display:inline-block; }
   #props .rcOnly { display:none; } #props.rc .rcOnly { display:inline-block; }
+  body.split #tools { gap:3px; flex-wrap:wrap; max-height:calc(100% - 46px); width:74px; } body.split #tools button { width:26px; height:26px; font-size:12px; }   /* pantalla dividida: herramientas compactas en columnas */
   #cd { position:absolute; right:0; z-index:5; display:none; font-size:10px; line-height:13px; text-align:center; color:#fff; padding:0; pointer-events:none; font-variant-numeric:tabular-nums; }
 </style>
 </head>
@@ -88,6 +89,8 @@
   <label class="c">Baja<input type="color" id="cDown" value="#ef5350"></label>
   <label class="c">Fondo<input type="color" id="cBg" value="#0e1117"></label>
   <button id="reset" type="button">Restablecer</button>
+  <select id="lay" title="Pantalla dividida: 1, 2, 3 o 4 gráficos independientes"><option value="1">▣ 1 gráfico</option><option value="2">◫ 2 gráficos</option><option value="3">▦ 3 gráficos</option><option value="4">⊞ 4 gráficos</option></select>
+  <button id="layRot" type="button" title="Cambiar la disposición (columnas / filas)" hidden>⇄</button>
   <button id="indBtn" type="button">ƒx Indicadores</button>
   <button id="btBtn" type="button">📊 Backtest</button>
   <button id="ptBtn" type="button">💼 Paper trading</button>
@@ -151,6 +154,41 @@
 </div></div>
 <div id="ind" hidden><div class="dlg"><div class="hd">Indicadores <button id="indX">✕</button></div><div id="indList"></div></div></div>
 <script>
+// ---- Pantalla dividida: cada gráfico es esta misma página dentro de un marco (iframe) con sus propios datos guardados ----
+const SLOT = +(new URLSearchParams(location.search).get("slot")) || 0;   // 0 = ventana normal; 1..4 = gráfico dentro de la pantalla dividida
+const SUF = SLOT > 1 ? "@" + SLOT : "";   // el gráfico 1 conserva las claves originales (tus dibujos e indicadores actuales)
+const lsGet = k => { const v = localStorage.getItem(k + SUF); return v === null && SUF ? localStorage.getItem(k) : v; };   // los gráficos 2-4 parten de la configuración del 1
+const lsSet = (k, v) => localStorage.setItem(k + SUF, v), lsDel = k => localStorage.removeItem(k + SUF);
+let LAYOUT = { n: 1, rows: false }; try { Object.assign(LAYOUT, JSON.parse(localStorage.getItem("btcLayout") || "{}")); } catch (e) {}
+LAYOUT.n = Math.max(1, Math.min(4, +LAYOUT.n || 1));
+const IS_SHELL = window.top === window && !SLOT && LAYOUT.n > 1;
+function saveLayout() { try { localStorage.setItem("btcLayout", JSON.stringify(LAYOUT)); } catch (e) {} }
+function setLayout(n, rows) {   // cambia el número de gráficos (desde la ventana normal o desde uno de los marcos)
+  if (n !== undefined) LAYOUT.n = n; if (rows !== undefined) LAYOUT.rows = rows; saveLayout();
+  if (window.top === window) { if (IS_SHELL && LAYOUT.n > 1) buildShell(); else location.reload(); } else parent.postMessage({ btcLayout: LAYOUT }, "*");
+}
+function buildShell() {
+  document.title = "BTC · " + LAYOUT.n + " gráficos";
+  let g = document.getElementById("grid");
+  if (!g) { document.body.innerHTML = '<div id="grid"></div>'; g = document.getElementById("grid"); document.body.style.cssText = "margin:0;height:100vh;background:#2a2e39;overflow:hidden"; }
+  const base = location.href.split("#")[0].split("?")[0], narrow = innerWidth < 700, rows = LAYOUT.rows || (narrow && LAYOUT.n === 2), n = LAYOUT.n;
+  g.style.cssText = "display:grid;gap:2px;height:100vh;width:100vw;background:#2a2e39;" + (n === 2 ? (rows ? "grid-template-rows:1fr 1fr;" : "grid-template-columns:1fr 1fr;") : "grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;");
+  for (let i = 1; i <= 4; i++) {
+    let f = document.getElementById("fr" + i);
+    if (i > n) { if (f) f.remove(); continue; }
+    if (!f) { f = document.createElement("iframe"); f.id = "fr" + i; f.src = base + "?slot=" + i; f.style.cssText = "border:0;width:100%;height:100%;min-height:0;background:#0e1117"; g.appendChild(f); }
+    f.style.gridArea = n === 3 && i === 1 ? (rows ? "1 / 1 / 2 / 3" : "1 / 1 / 3 / 2") : "auto";
+    f.style.order = i;
+  }
+  document.querySelectorAll("iframe").forEach(f => { try { f.contentWindow.postMessage({ btcLayoutSync: LAYOUT }, "*"); } catch (e) {} });   // los marcos actualizan su selector
+}
+addEventListener("message", e => {   // los marcos piden cambiar la disposición
+  if (!IS_SHELL || !e.data || !e.data.btcLayout) return;
+  if (![...document.querySelectorAll("iframe")].some(f => f.contentWindow === e.source)) return;
+  Object.assign(LAYOUT, e.data.btcLayout); LAYOUT.n = Math.max(1, Math.min(4, +LAYOUT.n || 1)); saveLayout();
+  if (LAYOUT.n === 1) location.reload(); else buildShell();
+});
+if (IS_SHELL) addEventListener("resize", () => buildShell());
 const LIB_URLS = [
   "https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js",
   "https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js",
@@ -168,12 +206,12 @@ function loadLib(i) {
   s.onerror = () => loadLib(i + 1);
   document.head.appendChild(s);
 }
-loadLib(0);
+if (IS_SHELL) buildShell(); else loadLib(0);
 
 function start() {
 addEventListener("error", e => { const st = document.getElementById("status"); if (st) st.textContent = "Error: " + e.message; });
 const TZ_OFFSET = 0;                 // UTC, igual que Binance Market Data
-const EMA_LEN = 200, EMA_PERIODS = [9, 21, 50, 200];
+const EMA_LEN = 200;
 const REST = "https://data-api.binance.vision/api/v3/klines";
 const WS = "wss://stream.binance.com:9443/ws/";
 
@@ -199,7 +237,7 @@ const candles = chart1.addCandlestickSeries({
   upColor: "#26a69a", downColor: "#ef5350", borderVisible: false,
   wickUpColor: "#26a69a", wickDownColor: "#ef5350"
 });
-const emaSeries = {};   // n -> serie de la EMA n (se crea al activarla)
+let emaSeries = null;   // serie de la EMA única (se crea al activarla)
 const DEFS = {
   s9:   { name: "Suma Taker 9",   n: 9,   type: "sum", desc: "Suma móvil de Taker Buy y Sell de las últimas 9 velas" },
   s50:  { name: "Suma Taker 50",  n: 50,  type: "sum", desc: "Suma móvil de Taker Buy y Sell de las últimas 50 velas" },
@@ -213,6 +251,7 @@ const DEFS = {
   pr:   { name: "Suma retorno % por vela (período editable)", type: "rng", kind: "ret", hist: true, n: 50, cfg: true, desc: "Histograma de la suma de (cierre − apertura) / apertura × 100 de las últimas N velas: verde si es positiva, roja si es negativa. Período y colores editables" },
   pq:   { name: "Suma retornos % positivos / negativos", type: "ret2", n: 50, cfg: true, desc: "Área verde: suma de los retornos % positivos de las últimas N velas. Área roja: suma de los negativos. Período, colores y opacidad editables" },
   m1:   { name: "Presión % por vela (suma de velas de 1 min)", type: "m1", cfg: true, desc: "Por cada vela del gráfico: suma de los % de subida (verde) y de bajada (rojo) de sus velas de 1 min. Calculada sobre las últimas velas (hasta ~120.000 velas de 1 min). Colores editables" },
+  m1n:  { name: "Neto presión % por vela (subidas − bajadas)", type: "m1n", hist: true, cfg: true, desc: "Histograma del neto de cada vela: suma de los % de subida menos suma de los % de bajada de sus velas de 1 min (verde si es positivo, rojo si es negativo). La leyenda muestra subidas, bajadas y neto. Colores editables" },
   m1s:  { name: "Suma presión % (período editable)", type: "sum", kind: "m1s", n: 50, cfg: true, desc: "Suma de las últimas N velas de la presión % de 1 min: subidas (área) y bajadas (línea). Período, colores y grosor editables" },
   m1d:  { name: "Delta presión % (desequilibrio normalizado)", type: "m1d", hist: true, n: 21, cfg: true, desc: "(subidas − bajadas) / (subidas + bajadas) de las últimas N velas, de −100 % a +100 %. Verde si predominan las subidas, rojo si las bajadas. Período y colores editables" },
   z:    { name: "Z-score (desviación del precio)", type: "z", n: 200, cfg: true, desc: "(cierre − media de N cierres) / desviación estándar muestral, con bandas de ±1, ±2 y ±3. Período, colores y bandas editables" }
@@ -234,7 +273,7 @@ let syncing = false;
 // ---- Colores personalizables (se guardan en el navegador) ----
 const DEFAULTS = { up: "#26a69a", down: "#ef5350", ema: "#f5c542", bg: "#0e1117" };
 let colors = { ...DEFAULTS };
-try { Object.assign(colors, JSON.parse(localStorage.getItem("btcColors") || "{}")); } catch (e) {}
+try { Object.assign(colors, JSON.parse(lsGet("btcColors") || "{}")); } catch (e) {}
 
 function applyColors() {
   const { up, down, ema, bg } = colors;
@@ -261,14 +300,14 @@ function applyColors() {
 }
 function setColor(key, val) {
   colors[key] = val; applyColors(); commit();
-  try { localStorage.setItem("btcColors", JSON.stringify(colors)); } catch (e) {}
+  try { lsSet("btcColors", JSON.stringify(colors)); } catch (e) {}
 }
 cUp.oninput = e => setColor("up", e.target.value);
 cDown.oninput = e => setColor("down", e.target.value);
 cBg.oninput = e => setColor("bg", e.target.value);
 document.getElementById("reset").onclick = () => {
   colors = { ...DEFAULTS }; applyColors(); commit();
-  try { localStorage.removeItem("btcColors"); } catch (e) {}
+  try { lsDel("btcColors"); } catch (e) {}
 };
 applyColors();
 
@@ -281,22 +320,70 @@ function build(k) {
   const vol = +k.vol, buy = +k.buy;
   return { time: k.t / 1000 + TZ_OFFSET, open: +k.o, high: +k.h, low: +k.l, close: +k.c, vol, buy, sell: vol - buy };
 }
-function calcEma(i) {   // calcula todas las EMA de la vela i (d.e[n]); devuelve la de 200
-  const d = data[i]; d.e = d.e || {};
-  EMA_PERIODS.forEach(n => { const al = 2 / (n + 1); d.e[n] = i === 0 ? d.close : data[i - 1].e[n] * (1 - al) + d.close * al; });
-  return d.e[200];
+const emaSec = () => (emaCfg.tf && emaCfg.tf !== cur.tf && TFSEC[emaCfg.tf]) || 0;   // 0 = misma temporalidad que el gráfico
+let emaH = null, emaGen = 0;   // emaH: velas de otra temporalidad con su EMA {sym, tf, n, arr}
+function emaHCalc(from) {   // (re)calcula la EMA de emaH.arr desde el índice from
+  const a = emaH.arr, n = emaCfg.n, al = 2 / (n + 1);
+  for (let i = from; i < a.length; i++) { a[i].e = i ? a[i - 1].e * (1 - al) + a[i].close * al : a[i].close; a[i].v = i < n ? NaN : a[i].e; }
 }
-const emaData = n => data.slice(n).map(d => ({ time: d.time, value: d.e[n] }));
+function emaHAt(t) {   // valor de la EMA de otra temporalidad para la vela del gráfico que abre en t (sin mirar al futuro)
+  if (!emaH || emaH.sym !== cur.sym || emaH.tf !== emaCfg.tf) return NaN;
+  const hs = emaSec(), cs = IV[cur.tf] / 1000, a = emaH.arr, T = t + Math.max(0, cs - hs);
+  let lo = 0, hi = a.length - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m].time <= T) { r = m; lo = m + 1; } else hi = m - 1; }
+  if (r > 0 && hs > cs && r < a.length - 1 && t + cs < a[r].time + hs) r--;   // vela mayor aún sin cerrar: usa la última cerrada
+  return r < 0 ? NaN : a[r].v;
+}
+function emaTouch(d) {   // el cierre en vivo actualiza la vela en curso de la otra temporalidad
+  const hs = emaSec();
+  if (!emaH || !hs || hs <= IV[cur.tf] / 1000 || emaH.tf !== emaCfg.tf || emaH.sym !== cur.sym) return;
+  const a = emaH.arr, ts = Math.floor(d.time / hs) * hs, l = a[a.length - 1];
+  if (l && l.time === ts) { l.close = d.close; emaHCalc(a.length - 1); }
+  else if (l && ts > l.time) { a.push({ time: ts, close: d.close }); emaHCalc(a.length - 1); }
+}
+function calcEma(i) {   // valor de la EMA para la vela i (misma temporalidad: recursiva; otra: tomada de emaH)
+  const d = data[i];
+  if (!emaSec()) { const al = 2 / (emaCfg.n + 1), p = i ? data[i - 1].ema : NaN; return Number.isFinite(p) ? p * (1 - al) + d.close * al : d.close; }
+  if (i === data.length - 1) emaTouch(d);
+  return emaHAt(d.time);
+}
+const emaData = () => data.filter((d, i) => Number.isFinite(d.ema) && (emaSec() || i >= emaCfg.n)).map(d => ({ time: d.time, value: d.ema }));
+async function emaLoadH() {   // trae la otra temporalidad, calcula su EMA y la proyecta sobre las velas del gráfico
+  const my = ++emaGen, tf = emaCfg.tf, sym = cur.sym, hs = emaSec();
+  if (!hs || !emaCfg.on || !data.length) return;
+  try {
+    let arr = emaH && emaH.sym === sym && emaH.tf === tf ? emaH.arr : [];
+    if (arr.length) {
+      for (let g = 0; g < 10; g++) {
+        const got = await fetchK(sym, tf, { startTime: arr[arr.length - 1].time * 1000 }); if (my !== emaGen) return;
+        got.forEach(d => { const l = arr[arr.length - 1]; if (d.time === l.time) arr[arr.length - 1] = d; else if (d.time > l.time) arr.push(d); });
+        if (got.length < 1000) break;
+      }
+    } else { arr = await fetchK(sym, tf, {}); if (my !== emaGen) return; }
+    const need = data[0].time - hs * (emaCfg.n + 5);
+    for (let g = 0; g < 8 && arr.length && arr[0].time > need; g++) {
+      const old = await fetchK(sym, tf, { endTime: arr[0].time * 1000 - 1 }); if (my !== emaGen) return;
+      if (!old.length) break; arr = [...old, ...arr]; if (old.length < 1000) break;
+    }
+    if (!arr.length) return;
+    emaH = { sym, tf, n: emaCfg.n, arr }; emaHCalc(0);
+    data.forEach((d, i) => { d.ema = calcEma(i); });
+    if (emaSeries) emaSeries.setData(emaData());
+  } catch (e) {}
+}
+function emaSet() { if (emaSeries) emaSeries.setData(emaData()); if (emaCfg.on && emaSec()) emaLoadH(); }
 function paint(d) {
   candles.update({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close });
-  EMA_PERIODS.forEach(n => { const sr = emaSeries[n]; if (sr && d.e && data.length > n) sr.update({ time: d.time, value: d.e[n] }); });
+  if (emaSeries && Number.isFinite(d.ema) && (emaSec() || data.length > emaCfg.n)) emaSeries.update({ time: d.time, value: d.ema });
   panes.forEach(updPane);
   ptTick();
   document.getElementById("price").textContent = fmt(d.close);
 }
 
 function cleanData(arr, sec) {   // ordena, quita duplicados y velas inválidas; descarta series mezcladas o con muchos huecos
-  const ok = arr.filter(d => d && [d.time, d.open, d.high, d.low, d.close].every(Number.isFinite) && d.time % sec === 0).sort((a, b) => a.time - b.time);
+  const fin = arr.filter(d => d && [d.time, d.open, d.high, d.low, d.close].every(Number.isFinite));
+  const ok = fin.filter(d => d.time % sec === 0).sort((a, b) => a.time - b.time);
+  if (fin.length - ok.length > fin.length * 0.02) return [];   // velas de otra temporalidad mezcladas: descartar todo
   const out = []; ok.forEach(d => { if (out.length && out[out.length - 1].time === d.time) out[out.length - 1] = d; else out.push(d); });
   let bad = 0; for (let i = 1; i < out.length; i++) if (out[i].time - out[i - 1].time !== sec) bad++;
   return bad > out.length * 0.02 ? [] : out;
@@ -311,8 +398,10 @@ async function idbGet(k) {
 }
 async function idbSet(k, v) { try { const db = await idb(); db.transaction("k", "readwrite").objectStore("k").put(v, k); } catch (e) {} }
 function saveNow() {   // guarda las últimas MAX velas de este par y temporalidad
-  if (!data.length || !cur.sym) return;
-  idbSet(cur.sym + "|" + cur.tf + "|v2", data.slice(-MAX).map(d => [d.time, d.open, d.high, d.low, d.close, d.vol, d.buy]));
+  if (!data.length || !cur.sym || !IV[cur.tf]) return;
+  const sec = IV[cur.tf] / 1000, tail = data.slice(-300);   // seguridad: las velas deben ser de la temporalidad actual (si no, se corrompería el caché)
+  if (data[data.length - 1].time % sec !== 0 || tail.some((d, i) => i && d.time - tail[i - 1].time !== sec)) return;
+  idbSet(cur.sym + "|" + cur.tf + "|v3", data.slice(-MAX).map(d => [d.time, d.open, d.high, d.low, d.close, d.vol, d.buy]));
 }
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 3000); }
 async function fetchK(sym, tf, o) {
@@ -324,7 +413,7 @@ async function fetchK(sym, tf, o) {
 }
 function redrawAll() {
   candles.setData(data.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
-  EMA_PERIODS.forEach(n => emaSeries[n] && emaSeries[n].setData(emaData(n)));
+  emaSet();
   panes.forEach(setPane);
 }
 function setStatus() { if (ws && ws.readyState === 1) { const st = document.getElementById("status"); st.textContent = `● En vivo · ${data.length} velas`; st.style.color = "#26a69a"; } }
@@ -352,7 +441,7 @@ chart1.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 3
 addEventListener("pagehide", saveNow);
 
 async function load() {
-  const my = ++gen;
+  const my = ++gen; clearTimeout(saveT);   // un guardado pendiente de la temporalidad anterior no debe escribir sobre la nueva
   clearBt();
   if (ws) { ws.onclose = null; ws.close(); }
   const sym = document.getElementById("sym").value.trim().toUpperCase();
@@ -361,7 +450,7 @@ async function load() {
   status.textContent = "Cargando historial…";
   try {
     noMore = false;
-    const cached = await idbGet(sym + "|" + tf + "|v2");
+    const cached = await idbGet(sym + "|" + tf + "|v3");   // v3: descarta cachés antiguos que pudieron quedar mezclados
     if (my !== gen) return;
     data = (cached || []).map(fromRow);
     if (data.length && Date.now() - data[data.length - 1].time * 1000 > IV[tf] * 9000) data = [];   // guardado demasiado viejo
@@ -382,7 +471,7 @@ async function load() {
     cur = { sym, tf };
     data.forEach((d, i) => { d.ema = calcEma(i); });
     candles.setData(data.map(d => ({ time: d.time, open: d.open, high: d.high, low: d.low, close: d.close })));
-    EMA_PERIODS.forEach(n => emaSeries[n] && emaSeries[n].setData(emaData(n)));
+    emaSet();
     panes.forEach(setPane);
     document.getElementById("price").textContent = fmt(data[data.length - 1].close);
     chart1.timeScale().setVisibleLogicalRange({ from: data.length - 120, to: data.length + 5 });
@@ -441,7 +530,7 @@ function connect(sym, tf, my) {
 // Leyenda de valores al pasar el cursor
 chart1.subscribeCrosshairMove(p => {
   const c = p.seriesData && p.seriesData.get(candles);
-  const ems = EMA_PERIODS.filter(n => emaSeries[n]).map(n => { const v = p.seriesData && p.seriesData.get(emaSeries[n]); return v ? `  ·  EMA${n} ${fmt(v.value)}` : ""; }).join("");
+  const ev = emaSeries && p.seriesData && p.seriesData.get(emaSeries), ems = ev ? `  ·  EMA${emaCfg.n}${emaSec() ? " " + emaCfg.tf : ""} ${fmt(ev.value)}` : "";
   if (!c) return;
   document.getElementById("leg1").textContent =
     `O ${fmt(c.open)}  H ${fmt(c.high)}  L ${fmt(c.low)}  C ${fmt(c.close)}` + ems;
@@ -496,7 +585,7 @@ const TFSEC = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 
 const M = { sym: "", map: new Map(), cl: new Map(), minT: null, maxT: null, loading: false, pending: false, err: false, pct: 0, noMore: false, saveT: null };
 const m1Cap = () => Math.max(30, Math.min(2000, Math.floor(120000 / ((TFSEC[cur.tf] || 60) / 60))));   // nº de velas calculadas: ≤ 120.000 velas de 1 min
 function m1Add(cs) { cs.forEach(c => { M.map.set(c.time, (c.close - c.open) / c.open * 100); M.cl.set(c.time, c.close); if (M.minT === null || c.time < M.minT) M.minT = c.time; if (M.maxT === null || c.time > M.maxT) M.maxT = c.time; }); }
-const isM1 = df => df.type === "m1" || df.kind === "m1s" || df.type === "m1d";
+const isM1 = df => df.type === "m1" || df.type === "m1n" || df.kind === "m1s" || df.type === "m1d";
 const m1Panes = () => panes.filter(p => isM1(p.def) || (p.subs && p.subs.some(s => isM1(s.def))));
 function m1Prep(pn) {   // presión de cada vela (subidas U, bajadas D, nº de minutos C) y sumas acumuladas para ventanas de N velas
   const n = data.length, sec = TFSEC[cur.tf] || 60, PU = new Float64Array(n + 1), PD = new Float64Array(n + 1), PC = new Float64Array(n + 1), lo = n - m1Cap();
@@ -570,6 +659,10 @@ function valAt(pn, i) {
     for (let t = t0; t < t0 + sec; t += 60) { const r = M.map.get(t); if (r === undefined) continue; c++; if (r > 0) a += r; else if (r < 0) b += r; }
     return c ? { a, b } : null;
   }
+  if (df.type === "m1n") {   // neto de la vela = subidas − bajadas; b guarda las bajadas (serie invisible) para la leyenda
+    if (!cur.sym || M.sym !== cur.sym || !M.map.size || i < data.length - m1Cap()) return null;
+    const w = m1Candle(data[i].time, TFSEC[cur.tf] || 60); return w[2] ? { a: w[0] - w[1], b: w[1] } : null;
+  }
   if (df.kind === "m1s") { const w = m1Win(pn, i); return w ? { a: w.u, b: w.d } : null; }
   if (df.type === "m1d") { const w = m1Win(pn, i); if (!w) return null; const t = w.u + w.d; return { a: t > 0 ? (w.u - w.d) / t * 100 : 0 }; }
   if (df.type === "rng") {
@@ -639,6 +732,11 @@ function mkSeries(chart, id, df, overlay) {   // crea las series de un indicador
       autoscaleInfoProvider: o => { const r = o(); return { priceRange: { minValue: Math.min(r ? r.priceRange.minValue : 0, -3.3), maxValue: Math.max(r ? r.priceRange.maxValue : 0, 3.3) }, margins: r ? r.margins : undefined }; } });   // siempre se ven las bandas hasta ±3
     b = null;
   }
+  else if (df.type === "m1n") {
+    const cf = paneCfg[id];
+    a = chart.addHistogramSeries({ color: cf.c, priceFormat: pf, priceLineVisible: false });
+    b = chart.addLineSeries({ color: "rgba(0,0,0,0)", lineWidth: 1, priceFormat: pf, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null });
+  }
   else if (df.hist) {
     const cf = paneCfg[id];
     a = chart.addHistogramSeries({ color: cf.c, priceFormat: pf, priceLineVisible: false, ...(df.type === "m1d" ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: -100, maxValue: 100 } }) } : {}) }); b = null;
@@ -663,6 +761,7 @@ function legendTxt(id, df, a, b, p) {   // texto de leyenda de un indicador dent
   if (!x || x.value === undefined) return null;
   if (!b) return `${df.name}${n} · ${fmt(x.value, 2)}${df.type === "rng" || df.type === "m1d" ? "%" : ""}`;
   if (!y || y.value === undefined) return null;
+  if (df.type === "m1n") return `${df.name} · Subidas +${fmt(x.value + y.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value, 2)}%`;
   if (df.kind === "m1s") return `${df.name}${n} · Subidas +${fmt(x.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value - y.value, 2)}%`;
   if (df.type === "m1") return `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
   if (df.type === "ret2") return `${df.name}${n} · +${fmt(x.value, 2)}% / ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`;
@@ -692,6 +791,7 @@ function addPane(id) {
     const x = p.seriesData && p.seriesData.get(a), y = p.seriesData && b ? p.seriesData.get(b) : null;
     if (!b) { if (x && x.value !== undefined) pn.legend.textContent = `${pn.title}  ·  ${fmt(x.value, 2)}${df.type === "rng" || df.type === "m1d" ? "%" : ""}`; return; }
     if (!x || !y || x.value === undefined || y.value === undefined) return;
+    if (df.type === "m1n") { pn.legend.textContent = `${df.name} · Subidas +${fmt(x.value + y.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value, 2)}%`; return; }
     if (df.kind === "m1s") { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Subidas +${fmt(x.value, 2)}% · Bajadas −${fmt(y.value, 2)}% · Neto ${fmt(x.value - y.value, 2)}%`; return; }
     if (df.type === "m1") { pn.legend.textContent = `${df.name} · Subidas +${fmt(x.value, 2)}% · Bajadas ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
     if (df.type === "ret2" && x && y && x.value !== undefined && y.value !== undefined) { pn.legend.textContent = `${df.name} (${paneCfg[id].n}) · Positivos +${fmt(x.value, 2)}% · Negativos ${fmt(y.value, 2)}% · Neto ${fmt(x.value + y.value, 2)}%`; return; }
@@ -724,8 +824,8 @@ function addPane(id) {
   const r = chart1.timeScale().getVisibleLogicalRange(); if (r) chart.timeScale().setVisibleLogicalRange(r);
 }
 let paneH = {};
-try { paneH = JSON.parse(localStorage.getItem("btcPaneH") || "{}") || {}; } catch (e) {}
-const saveH = () => { try { localStorage.setItem("btcPaneH", JSON.stringify(paneH)); } catch (e) {} commit(); };
+try { paneH = JSON.parse(lsGet("btcPaneH") || "{}") || {}; } catch (e) {}
+const saveH = () => { try { lsSet("btcPaneH", JSON.stringify(paneH)); } catch (e) {} commit(); };
 // ---- Historial: Ctrl+Z (deshacer) y Ctrl+Y / Ctrl+Shift+Z (rehacer) ----
 const hist = [], redoStack = []; let lastSnap = "", commitT = null, restoring = false;
 const snap = () => JSON.stringify({ d: drawings, a: active, e: emaCfg, pc: paneCfg, c: colors, h: paneH });
@@ -748,13 +848,13 @@ function applySnap(str) {
   o.a.forEach(id => { if (!panes.some(q => q.id === id)) addPane(id); });
   updateAxes();
   active.length = 0; active.push(...o.a);
-  try { localStorage.setItem("btcInd", JSON.stringify(active)); } catch (e) {}
-  EMA_PERIODS.forEach(n => { Object.assign(emaCfg[n], o.e[n]); emaApply(n); }); saveEma();
+  try { lsSet("btcInd", JSON.stringify(active)); } catch (e) {}
+  if (o.e) { Object.assign(emaCfg, o.e); emaApply(); saveEma(); }
   panes.forEach(pn => { if (paneCfg[pn.id] || pn.subs) { pn.title = paneTitleOf(pn.id, pn.def); paneColors(pn); setPane(pn); } }); savePaneCfg();
   Object.keys(paneH).forEach(k => delete paneH[k]); Object.assign(paneH, o.h);
   panes.forEach(pn => { pn.box.style.flex = `0 0 ${paneH[pn.id] || 150}px`; }); saveH();
   colors = { ...o.c }; applyColors();
-  try { localStorage.setItem("btcColors", JSON.stringify(colors)); } catch (e) {}
+  try { lsSet("btcColors", JSON.stringify(colors)); } catch (e) {}
   renderMenu();
 }
 function restore(str) { restoring = true; try { applySnap(str); } catch (e) {} restoring = false; lastSnap = str; }
@@ -762,27 +862,29 @@ function undo() { flushHist(); if (!hist.length) return; redoStack.push(lastSnap
 function redo() { flushHist(); if (!redoStack.length) return; hist.push(lastSnap); restore(redoStack.pop()); }
 
 const EMA_LS = { solid: 0, dotted: 1, dashed: 2 };
-const emaCfg = { 9: { on: false, c: "#2962ff", w: 1.5, s: "solid" }, 21: { on: false, c: "#ff9800", w: 1.5, s: "solid" },
-                 50: { on: false, c: "#ab47bc", w: 1.5, s: "solid" }, 200: { on: true, c: colors.ema || "#f5c542", w: 2, s: "solid" } };
-try { const sv = JSON.parse(localStorage.getItem("btcEma") || "{}"); EMA_PERIODS.forEach(n => { if (sv[n]) Object.assign(emaCfg[n], sv[n]); }); } catch (e) {}
-const saveEma = () => { try { localStorage.setItem("btcEma", JSON.stringify(emaCfg)); } catch (e) {} commit(); };
-function emaApply(n) {   // crea, actualiza o quita la serie de la EMA n según su configuración
-  const c = emaCfg[n], ex = emaSeries[n];
-  if (!c.on) { if (ex) { chart1.removeSeries(ex); delete emaSeries[n]; } return; }
+const emaCfg = { on: true, n: 200, tf: "", c: colors.ema || "#f5c542", w: 2, s: "solid" };
+try { const sv = JSON.parse(lsGet("btcEma") || "{}"); Object.assign(emaCfg, sv.n !== undefined ? sv : (sv[200] || {})); } catch (e) {}   // admite el formato antiguo (varias EMA): conserva solo la de 200
+emaCfg.n = Math.max(2, Math.min(1000, Math.round(+emaCfg.n) || 200)); if (emaCfg.tf && !TFSEC[emaCfg.tf]) emaCfg.tf = "";
+const saveEma = () => { try { lsSet("btcEma", JSON.stringify(emaCfg)); } catch (e) {} commit(); };
+function emaApply() {   // crea, actualiza o quita la serie de la EMA según su configuración
+  const c = emaCfg, ex = emaSeries;
+  if (!c.on) { if (ex) { chart1.removeSeries(ex); emaSeries = null; } return; }
   const opt = { color: c.c, lineWidth: c.w, lineStyle: EMA_LS[c.s] || 0, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false };
-  if (ex) { ex.applyOptions(opt); return; }
-  emaSeries[n] = chart1.addLineSeries(opt);
-  if (data.length) emaSeries[n].setData(emaData(n));
+  if (ex) ex.applyOptions(opt); else emaSeries = chart1.addLineSeries(opt);
+  if (emaH && emaH.n !== c.n) { emaH.n = c.n; emaHCalc(0); }
+  if (data.length) { data.forEach((d, i) => { d.ema = calcEma(i); }); emaSeries.setData(emaData()); if (emaSec()) emaLoadH(); }
 }
-const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, m1: { c: "#26a69a", c2: "#ef5350" }, m1s: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 }, m1d: { n: 21, c: "#26a69a", c2: "#ef5350" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
-try { const sv = JSON.parse(localStorage.getItem("btcPaneCfg") || "{}"); Object.keys(paneCfg).forEach(k => { if (sv[k] && ((k !== "z" && k !== "pr") || sv[k].c2 !== undefined)) Object.assign(paneCfg[k], sv[k]); }); } catch (e) {}
-const savePaneCfg = () => { try { localStorage.setItem("btcPaneCfg", JSON.stringify(paneCfg)); } catch (e) {} commit(); };
+setInterval(() => { if (emaCfg.on && emaSec() && !document.hidden && data.length) emaLoadH(); }, 20000);   // refresca la otra temporalidad
+const paneCfg = { atr: { n: 50, c: "#ff9800", w: 2, s: "solid" }, r50: { n: 50, c: "#2962ff", w: 2, s: "solid" }, r200: { n: 200, c: "#ab47bc", w: 2, s: "solid" }, z: { n: 200, c: "#4caf50", c2: "#ff5252", w: 1, s: "solid", b: true }, sk: { n: 50, c: "#26a69a", c2: "#ff2d2d", w: 2 }, pr: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, s: "solid" }, m1: { c: "#26a69a", c2: "#ef5350" }, m1n: { c: "#26a69a", c2: "#ef5350" }, m1s: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 }, m1d: { n: 21, c: "#26a69a", c2: "#ef5350" }, pq: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2, o: 0.35 }, vc: { n: 50, c: "#26a69a", c2: "#ef5350", w: 2 } };
+try { const sv = JSON.parse(lsGet("btcPaneCfg") || "{}"); Object.keys(paneCfg).forEach(k => { if (sv[k] && ((k !== "z" && k !== "pr") || sv[k].c2 !== undefined)) Object.assign(paneCfg[k], sv[k]); }); } catch (e) {}
+const savePaneCfg = () => { try { lsSet("btcPaneCfg", JSON.stringify(paneCfg)); } catch (e) {} commit(); };
 const nOf = pn => (paneCfg[pn.id] ? paneCfg[pn.id].n : pn.def.n);
 function paneTitleOf(id, df) {
   if (df.type === "mix") return df.parts.map(q => DEFS[q].name + (paneCfg[q] ? ` (${paneCfg[q].n})` : "")).join("  +  ");
   if (df.type === "bar") return "Taker por vela · Buy (↑) / Sell (↓) · BTC";
   if (df.type === "atr") return `ATR (${paneCfg[id].n}) · volatilidad`;
   if (df.type === "z") return `Z-score (${paneCfg[id].n}) · desviaciones estándar respecto a la media`;
+  if (df.type === "m1n") return `Neto presión % por vela · subidas − bajadas (velas de 1 min)${m1Status()}`;
   if (df.kind === "m1s") return `Suma de ${paneCfg[id].n} velas de la presión % de 1 min: subidas (área) / bajadas (línea)${m1Status()}`;
   if (df.type === "m1d") return `Delta presión % (${paneCfg[id].n}) · (subidas − bajadas) / (subidas + bajadas)${m1Status()}`;
   if (df.type === "m1") return `Presión % por vela · suma de los % de sus velas de 1 min: subidas (↑) / bajadas (↓)${m1Status()}`;
@@ -793,18 +895,18 @@ function paneTitleOf(id, df) {
   return `Suma ${paneCfg[id] ? paneCfg[id].n : df.n} velas · Taker Buy (área) / Taker Sell (línea) · BTC`;
 }
 let active = ["s50"];
-try { const sv = JSON.parse(localStorage.getItem("btcInd")); if (Array.isArray(sv)) active = sv.filter(ensureDef); } catch (e) {}
+try { const sv = JSON.parse(lsGet("btcInd")); if (Array.isArray(sv)) active = sv.filter(ensureDef); } catch (e) {}
 function toggleInd(id) {
   const k = active.indexOf(id);
   if (k >= 0) { active.splice(k, 1); const j = panes.findIndex(q => q.id === id); panes[j].chart.remove(); panes[j].box.remove(); panes.splice(j, 1); updateAxes(); }
   else { active.push(id); addPane(id); }
-  try { localStorage.setItem("btcInd", JSON.stringify(active)); } catch (e) {}
+  try { lsSet("btcInd", JSON.stringify(active)); } catch (e) {}
   commit(); renderMenu();
 }
 const menu = document.getElementById("ind");
 function pcfgHtml(id) {
-  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq" || id === "m1" || id === "m1s" || id === "m1d", hasO = id === "pq", hasW = id !== "pr" && id !== "m1" && id !== "m1d", hasN = id !== "m1", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
-  const t1 = id === "m1" ? "Color subidas" : id === "m1s" ? "Color subidas (área)" : isZ || id === "pr" || id === "pq" || id === "m1d" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "m1" ? "Color bajadas" : id === "m1s" ? "Color bajadas (línea)" : id === "m1d" ? "Color negativo (rojo)" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
+  const c = paneCfg[id], isZ = id === "z", two = isZ || id === "sk" || id === "vc" || id === "pr" || id === "pq" || id === "m1" || id === "m1n" || id === "m1s" || id === "m1d", hasO = id === "pq", hasW = id !== "pr" && id !== "m1" && id !== "m1d" && id !== "m1n", hasN = id !== "m1" && id !== "m1n", opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
+  const t1 = id === "m1" ? "Color subidas" : id === "m1n" ? "Color neto positivo (verde)" : id === "m1s" ? "Color subidas (área)" : isZ || id === "pr" || id === "pq" || id === "m1d" ? "Color positivo (verde)" : id === "sk" ? "Color Taker Buy" : id === "vc" ? "Color velas alcistas" : "Color", t2 = isZ ? "Color bajo 0" : id === "m1" ? "Color bajadas" : id === "m1n" ? "Color neto negativo (rojo)" : id === "m1s" ? "Color bajadas (línea)" : id === "m1d" ? "Color negativo (rojo)" : id === "pr" || id === "pq" ? "Color negativo (rojo)" : id === "vc" ? "Color velas bajistas" : "Color Taker Sell";
   return `<div class="cfg pcfg" data-pid="${id}">${hasN ? `<label style="font-size:12px;color:var(--mut)">Período <input type="number" class="pn" min="${id === "m1d" ? 1 : 2}" max="1000" value="${c.n}" style="width:64px"></label>` : ""}` +
     `<input type="color" class="pc" value="${c.c}" title="${t1}">` + (two ? `<input type="color" class="pc2" value="${c.c2}" title="${t2}">` : "") +
     (hasW ? `<select class="pw">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select>` : "") +
@@ -817,12 +919,11 @@ function renderMenu() {
   const mo = sel => Object.entries(DEFS).filter(([k, d]) => d.type !== "mix").map(([k, d]) => `<option value="${k}"${k === sel ? " selected" : ""}>${d.name}</option>`).join("");
   let h = '<div class="grp">Combinar 2 indicadores en un panel</div><div class="mixbox" style="display:flex;flex-direction:column;gap:6px;padding:6px 8px 10px"><select class="mxa">' + mo(mixSel[0]) + '</select><select class="mxb">' + mo(mixSel[1]) + '</select><button class="mxgo">＋ Crear panel combinado</button></div>';
   h += '<div class="grp">Paneles de indicadores</div>' + Object.entries(DEFS).map(([id, d]) => rowOf("data-id", id, d, active.includes(id)) + (d.cfg && active.includes(id) ? pcfgHtml(id) : "") + (d.type === "mix" && active.includes(id) ? d.parts.map(q => `<div style="font-size:11px;color:var(--mut);padding:2px 8px 0">${DEFS[q].name}</div>` + (paneCfg[q] ? pcfgHtml(q) : "")).join("") : "")).join("");
-  h += '<div class="grp">Medias móviles (sobre el precio)</div>' + EMA_PERIODS.map(n => {
-    const c = emaCfg[n];
-    const opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
-    return rowOf("data-ema", n, { name: "EMA " + n, desc: "Media móvil exponencial de " + n + " velas" }, c.on) + (c.on ?
-      `<div class="cfg" data-ema="${n}"><input type="color" class="ec" value="${c.c}"><select class="ew">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select><select class="es">${opts([["solid", "Continua"], ["dashed", "Guiones"], ["dotted", "Puntos"]], c.s)}</select></div>` : "");
-  }).join("");
+  h += '<div class="grp">Media móvil (sobre el precio)</div>' + (() => {
+    const c = emaCfg, opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
+    return rowOf("data-ema", 1, { name: "EMA", desc: "Media móvil exponencial · período, temporalidad, color, grosor y estilo editables" }, c.on) + (c.on ?
+      `<div class="cfg ecfg" data-ema="1" style="flex-wrap:wrap;align-items:center"><label style="font-size:12px;color:var(--mut)">Período <input type="number" class="en" min="2" max="1000" value="${c.n}" style="width:64px"></label><label style="font-size:12px;color:var(--mut)">Temporalidad <select class="et">${opts([["", "Del gráfico"], ...["1m", "5m", "15m", "1h", "4h", "1d"].map(x => [x, x])], c.tf)}</select></label><input type="color" class="ec" value="${c.c}"><select class="ew">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select><select class="es">${opts([["solid", "Continua"], ["dashed", "Guiones"], ["dotted", "Puntos"]], c.s)}</select></div>` : "");
+  })();
   document.getElementById("indList").innerHTML = h;
 }
 const indList = document.getElementById("indList");
@@ -836,14 +937,16 @@ indList.onclick = e => {
   }
   if (e.target.closest(".cfg")) return;
   const r = e.target.closest(".row"); if (!r) return;
-  if (r.dataset.ema) { const n = +r.dataset.ema; emaCfg[n].on = !emaCfg[n].on; emaApply(n); saveEma(); renderMenu(); }
+  if (r.dataset.ema) { emaCfg.on = !emaCfg.on; emaApply(); saveEma(); renderMenu(); }
   else toggleInd(r.dataset.id);
 };
-indList.addEventListener("input", e => {   // color, grosor y estilo de cada EMA
+indList.addEventListener("input", e => {   // período, temporalidad, color, grosor y estilo de la EMA
   const cf = e.target.closest(".cfg"); if (!cf || cf.classList.contains("pcfg")) return;
-  const n = +cf.dataset.ema, c = emaCfg[n], t = e.target.classList;
+  const c = emaCfg, t = e.target.classList;
   if (t.contains("ec")) c.c = e.target.value; else if (t.contains("ew")) c.w = +e.target.value; else if (t.contains("es")) c.s = e.target.value;
-  emaApply(n); saveEma();
+  else if (t.contains("et")) c.tf = e.target.value;
+  else if (t.contains("en")) { const v = Math.round(+e.target.value); if (!(v >= 2 && v <= 1000)) return; c.n = v; }
+  emaApply(); saveEma();
 });
 indList.addEventListener("input", e => {   // período, color, grosor y estilo de ATR y suma de rango %
   const cf = e.target.closest(".pcfg"); if (!cf) return;
@@ -879,7 +982,7 @@ const cv = document.getElementById("cv"), topBox = document.getElementById("top"
 const ctxTop = cv.getContext("2d"); let ctx = ctxTop;   // ctx pasa a ser el canvas del panel mientras se dibuja en él
 const drawings = []; let tool = "cursor", pending = null, mouse = null, sel = null, drag = null;
 topBox.style.touchAction = "none";
-const symKey = () => "btcDraw:" + document.getElementById("sym").value.trim().toUpperCase();
+const symKey = () => "btcDraw:" + document.getElementById("sym").value.trim().toUpperCase() + SUF;   // cada gráfico de la pantalla dividida tiene sus propios dibujos
 const save = () => { try { localStorage.setItem(symKey(), JSON.stringify(drawings)); } catch (e) {} commit(); };
 function loadDrawings() { drawings.length = 0; sel = null; try { drawings.push(...JSON.parse(localStorage.getItem(symKey()) || "[]")); } catch (e) {} resetHist(); }
 const ivS = () => IV[document.getElementById("tf").value] / 1000;
@@ -1376,7 +1479,7 @@ function render() {
 }
 loadDrawings();
 render();
-EMA_PERIODS.forEach(emaApply);
+emaApply();
 active.forEach(addPane); renderMenu();
 
 // ---- Backtest: ruptura del VAH con filtro LVN (corregido) ----
@@ -1597,6 +1700,7 @@ function ptCatchUp() {   // evalúa con máximo/mínimo las velas cerradas que p
   });
 }
 function ptTick() {   // se llama con cada precio nuevo
+  if (SLOT > 1) return;   // una sola cuenta: solo la gestiona el gráfico 1
   const last = data[data.length - 1]; if (!last || !cur.sym) return;
   ptCatchUp();
   const px = last.close;
@@ -1782,6 +1886,22 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) resy
 addEventListener("online", resync);
 document.getElementById("sym").addEventListener("change", load);
 document.getElementById("tf").addEventListener("change", load);
+{   // pantalla dividida: selector, y cada gráfico recuerda su propio par y temporalidad
+  const lay = document.getElementById("lay"), rot = document.getElementById("layRot"), symEl = document.getElementById("sym"), tfEl = document.getElementById("tf");
+  if (SLOT) document.body.classList.add("split");
+  lay.value = String(LAYOUT.n); rot.hidden = LAYOUT.n < 2 || LAYOUT.n > 3;
+  lay.onchange = () => setLayout(+lay.value);
+  addEventListener("message", e => { if (e.source !== parent || !e.data || !e.data.btcLayoutSync) return; Object.assign(LAYOUT, e.data.btcLayoutSync); lay.value = String(LAYOUT.n); rot.hidden = LAYOUT.n < 2 || LAYOUT.n > 3; });
+  rot.onclick = () => setLayout(undefined, !LAYOUT.rows);
+  if (SLOT) {
+    let sv = null; try { sv = JSON.parse(localStorage.getItem("btcSel" + SUF)); } catch (e) {}
+    if (sv && sv.sym) symEl.value = sv.sym;
+    if (sv && sv.tf) tfEl.value = sv.tf; else if ({ 2: "15m", 3: "1h", 4: "4h" }[SLOT]) tfEl.value = { 2: "15m", 3: "1h", 4: "4h" }[SLOT];
+    const keep = () => { try { localStorage.setItem("btcSel" + SUF, JSON.stringify({ sym: symEl.value.trim().toUpperCase(), tf: tfEl.value })); } catch (e) {} };
+    symEl.addEventListener("change", keep); tfEl.addEventListener("change", keep); keep();
+  }
+  if (SLOT > 1) document.getElementById("ptBtn").hidden = true;   // el paper trading (una sola cuenta) vive en el gráfico 1
+}
 load();
 }
 </script>
