@@ -8,7 +8,7 @@
   :root { --bg:#0e1117; --fg:#d1d4dc; --mut:#787b86; --line:#2a2e39; --inp:#1c2030; }
   label.c { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--mut); }
   input[type=color] { width:32px; height:28px; padding:2px; cursor:pointer; text-transform:none; }
-  #reset, #indBtn, #btBtn, #ptBtn { background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; cursor:pointer; }
+  #reset, #indBtn, #btBtn, #fpBtn, #ptBtn { background:var(--inp); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; cursor:pointer; }
   * { box-sizing: border-box; }
   html, body { height:100%; margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; }
   body { display:flex; flex-direction:column; }
@@ -75,6 +75,15 @@
   #props .vpOnly { display:none; } #props.vp .vpOnly { display:inline-block; }
   #props .rcOnly { display:none; } #props.rc .rcOnly { display:inline-block; }
   body.split #tools { gap:3px; flex-wrap:wrap; max-height:calc(100% - 46px); width:74px; } body.split #tools button { width:26px; height:26px; font-size:12px; }   /* pantalla dividida: herramientas compactas en columnas */
+  #fp { position:fixed; top:56px; right:10px; z-index:50; width:min(340px,94vw); background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:10px; max-height:82vh; overflow:auto; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #fp[hidden] { display:none; }
+  #fp .hd { display:flex; justify-content:space-between; align-items:center; padding:10px 14px; font-weight:600; }
+  #fp .hd button { background:none; border:0; color:var(--fg); font-size:16px; cursor:pointer; }
+  #fp .fpb { padding:0 14px 14px; display:flex; flex-direction:column; gap:7px; font-size:12px; }
+  #fp label { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #fp input[type=number] { width:76px; }
+  #fp .hint { color:var(--mut); font-size:11px; line-height:1.45; }
+  #fp .sep { border-top:1px solid var(--line); margin:2px 0; }
   #cd { position:absolute; right:0; z-index:5; display:none; font-size:10px; line-height:13px; text-align:center; color:#fff; padding:0; pointer-events:none; font-variant-numeric:tabular-nums; }
 </style>
 </head>
@@ -83,7 +92,7 @@
   <input id="sym" value="BTCUSDT">
   <select id="tf">
     <option>1m</option><option selected>5m</option><option>15m</option>
-    <option>1h</option><option>4h</option><option>1d</option>
+    <option>1h</option><option>4h</option><option>1d</option><option>1w</option>
   </select>
   <label class="c">Alza<input type="color" id="cUp" value="#26a69a"></label>
   <label class="c">Baja<input type="color" id="cDown" value="#ef5350"></label>
@@ -93,6 +102,7 @@
   <button id="layRot" type="button" title="Cambiar la disposición (columnas / filas)" hidden>⇄</button>
   <button id="indBtn" type="button">ƒx Indicadores</button>
   <button id="btBtn" type="button">📊 Backtest</button>
+  <button id="fpBtn" type="button" title="Footprint de 1h / 4h / 1d / 1w con velas de 1 min">👣 Footprint</button>
   <button id="ptBtn" type="button">💼 Paper trading</button>
   <span id="status">Conectando…</span>
   <span id="price">--</span>
@@ -151,6 +161,24 @@
     <button id="btRun" type="button">Ejecutar backtest</button>
   </div>
   <div id="btNote"></div><div id="btRes"></div>
+</div></div>
+<div id="fp" hidden><div class="hd">👣 Footprint <button id="fpX">✕</button></div><div class="fpb">
+  <label><span><b>Activar footprint</b> (solo 1h, 4h, 1d, 1w)</span><input type="checkbox" id="fpOn"></label>
+  <div class="hint" id="fpNote"></div>
+  <div class="hint">Cada vela se arma con las velas de 1 min: el % de cada minuto (open→close) se reparte entre las filas de precio que recorrió su cuerpo. Sube = compra (derecha), baja = venta (izquierda). Historial: 100 días. Datos: Binance spot.</div>
+  <div class="sep"></div>
+  <label>Tamaño de fila (USDT, 0 = auto)<input type="number" id="fpBin" min="0" step="any"></label>
+  <label>Razón de imbalance (x:1)<input type="number" id="fpRatio" min="1.2" step="0.1"></label>
+  <label>Mecha mín. para absorción (% del rango)<input type="number" id="fpWick" min="5" max="90" step="5"></label>
+  <label>Agotamiento: extremo bajo (% del POC)<input type="number" id="fpExh" min="1" max="50" step="1"></label>
+  <label>Divergencia: máx./mín. de N velas<input type="number" id="fpDiv" min="2" max="200" step="1"></label>
+  <div class="sep"></div>
+  <label>Marcar POC (fila más activa)<input type="checkbox" id="fp_poc"></label>
+  <label>Marcar imbalances<input type="checkbox" id="fp_imb"></label>
+  <label>Marcar absorción (ABS)<input type="checkbox" id="fp_abs"></label>
+  <label>Marcar agotamiento (AGOT)<input type="checkbox" id="fp_exhOn"></label>
+  <label>Marcar divergencia de delta (DIV)<input type="checkbox" id="fp_divOn"></label>
+  <div class="hint">Los números salen con zoom amplio; con menos zoom se ve un mapa de color por fila; más lejos no se dibuja. Δ = suma de subidas − bajadas de la vela (en % de presión). Imbalance: compra del nivel contra venta del nivel de abajo (o venta contra compra del de arriba). ABS: mecha grande con actividad en su zona. AGOT: casi no hubo actividad en las 2 filas del extremo.</div>
 </div></div>
 <div id="ind" hidden><div class="dlg"><div class="hd">Indicadores <button id="indX">✕</button></div><div id="indList"></div></div></div>
 <script>
@@ -222,7 +250,7 @@ function fmtTime(t) {   // etiqueta del cursor: "lun 29 sept '26  13:15"
   if (typeof t !== "number") return String(t);
   const d = new Date(t * 1000), p = n => String(n).padStart(2, "0");
   const base = `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(2)}`;
-  return document.getElementById("tf").value === "1d" ? base : `${base}  ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  return ["1d", "1w"].includes(document.getElementById("tf").value) ? base : `${base}  ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 }
 const opts = (extra = {}) => ({
   layout: { background: { color: "#0e1117" }, textColor: "#d1d4dc" },
@@ -380,9 +408,10 @@ function paint(d) {
   document.getElementById("price").textContent = fmt(d.close);
 }
 
+const alnOff = sec => sec === 604800 ? 345600 : 0;   // las velas semanales abren el lunes 00:00 UTC (la época de Unix empieza en jueves)
 function cleanData(arr, sec) {   // ordena, quita duplicados y velas inválidas; descarta series mezcladas o con muchos huecos
   const fin = arr.filter(d => d && [d.time, d.open, d.high, d.low, d.close].every(Number.isFinite));
-  const ok = fin.filter(d => d.time % sec === 0).sort((a, b) => a.time - b.time);
+  const ok = fin.filter(d => (d.time - alnOff(sec)) % sec === 0).sort((a, b) => a.time - b.time);
   if (fin.length - ok.length > fin.length * 0.02) return [];   // velas de otra temporalidad mezcladas: descartar todo
   const out = []; ok.forEach(d => { if (out.length && out[out.length - 1].time === d.time) out[out.length - 1] = d; else out.push(d); });
   let bad = 0; for (let i = 1; i < out.length; i++) if (out[i].time - out[i - 1].time !== sec) bad++;
@@ -400,7 +429,7 @@ async function idbSet(k, v) { try { const db = await idb(); db.transaction("k", 
 function saveNow() {   // guarda las últimas MAX velas de este par y temporalidad
   if (!data.length || !cur.sym || !IV[cur.tf]) return;
   const sec = IV[cur.tf] / 1000, tail = data.slice(-300);   // seguridad: las velas deben ser de la temporalidad actual (si no, se corrompería el caché)
-  if (data[data.length - 1].time % sec !== 0 || tail.some((d, i) => i && d.time - tail[i - 1].time !== sec)) return;
+  if ((data[data.length - 1].time - alnOff(sec)) % sec !== 0 || tail.some((d, i) => i && d.time - tail[i - 1].time !== sec)) return;
   idbSet(cur.sym + "|" + cur.tf + "|v3", data.slice(-MAX).map(d => [d.time, d.open, d.high, d.low, d.close, d.vol, d.buy]));
 }
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 3000); }
@@ -581,10 +610,10 @@ function atrAt(pn, i) {   // ATR de Wilder: primer valor = media de los primeros
   return A[i];
 }
 // ---- Presión % por vela: suma de los % de las velas de 1 min dentro de cada vela del gráfico ----
-const TFSEC = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
-const M = { sym: "", map: new Map(), cl: new Map(), minT: null, maxT: null, loading: false, pending: false, err: false, pct: 0, noMore: false, saveT: null };
-const m1Cap = () => Math.max(30, Math.min(2000, Math.floor(120000 / ((TFSEC[cur.tf] || 60) / 60))));   // nº de velas calculadas: ≤ 120.000 velas de 1 min
-function m1Add(cs) { cs.forEach(c => { M.map.set(c.time, (c.close - c.open) / c.open * 100); M.cl.set(c.time, c.close); if (M.minT === null || c.time < M.minT) M.minT = c.time; if (M.maxT === null || c.time > M.maxT) M.maxT = c.time; }); }
+const TFSEC = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800 };
+const M = { ver: 0, sym: "", map: new Map(), cl: new Map(), minT: null, maxT: null, loading: false, pending: false, err: false, pct: 0, noMore: false, saveT: null };
+const m1Cap = () => Math.max(10, Math.min(2400, Math.floor(144000 / ((TFSEC[cur.tf] || 60) / 60))));   // nº de velas calculadas: ≤ 144.000 velas de 1 min (100 días)
+function m1Add(cs) { M.ver++; cs.forEach(c => { M.map.set(c.time, (c.close - c.open) / c.open * 100); M.cl.set(c.time, c.close); if (M.minT === null || c.time < M.minT) M.minT = c.time; if (M.maxT === null || c.time > M.maxT) M.maxT = c.time; }); }
 const isM1 = df => df.type === "m1" || df.type === "m1n" || df.kind === "m1s" || df.type === "m1d";
 const m1Panes = () => panes.filter(p => isM1(p.def) || (p.subs && p.subs.some(s => isM1(s.def))));
 function m1Prep(pn) {   // presión de cada vela (subidas U, bajadas D, nº de minutos C) y sumas acumuladas para ventanas de N velas
@@ -647,9 +676,9 @@ async function m1Need() {
   M.loading = false; m1Refresh();
 }
 setInterval(async () => {   // mantiene al día la vela en curso y reintenta si hubo error
-  if (!m1Panes().length || !cur.sym || M.loading) return;
+  if ((!m1Panes().length && !(fp.on && fpTfOk())) || !cur.sym || M.loading) return;
   if (M.sym !== cur.sym || M.err) { m1Need(); return; }
-  try { const cs = await fetchK(cur.sym, "1m", { limit: 3 }); m1Add(cs); m1Panes().forEach(updPane); } catch (e) {}
+  try { const cs = await fetchK(cur.sym, "1m", { limit: 3 }); m1Add(cs); m1Panes().forEach(updPane); } catch (e) {}   // (el footprint se redibuja solo)
 }, 15000);
 function valAt(pn, i) {
   const df = pn.def;
@@ -922,7 +951,7 @@ function renderMenu() {
   h += '<div class="grp">Media móvil (sobre el precio)</div>' + (() => {
     const c = emaCfg, opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("");
     return rowOf("data-ema", 1, { name: "EMA", desc: "Media móvil exponencial · período, temporalidad, color, grosor y estilo editables" }, c.on) + (c.on ?
-      `<div class="cfg ecfg" data-ema="1" style="flex-wrap:wrap;align-items:center"><label style="font-size:12px;color:var(--mut)">Período <input type="number" class="en" min="2" max="1000" value="${c.n}" style="width:64px"></label><label style="font-size:12px;color:var(--mut)">Temporalidad <select class="et">${opts([["", "Del gráfico"], ...["1m", "5m", "15m", "1h", "4h", "1d"].map(x => [x, x])], c.tf)}</select></label><input type="color" class="ec" value="${c.c}"><select class="ew">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select><select class="es">${opts([["solid", "Continua"], ["dashed", "Guiones"], ["dotted", "Puntos"]], c.s)}</select></div>` : "");
+      `<div class="cfg ecfg" data-ema="1" style="flex-wrap:wrap;align-items:center"><label style="font-size:12px;color:var(--mut)">Período <input type="number" class="en" min="2" max="1000" value="${c.n}" style="width:64px"></label><label style="font-size:12px;color:var(--mut)">Temporalidad <select class="et">${opts([["", "Del gráfico"], ...["1m", "5m", "15m", "1h", "4h", "1d", "1w"].map(x => [x, x])], c.tf)}</select></label><input type="color" class="ec" value="${c.c}"><select class="ew">${opts([1, 1.5, 2, 3, 4].map(w => [w, w + " px"]), c.w)}</select><select class="es">${opts([["solid", "Continua"], ["dashed", "Guiones"], ["dotted", "Puntos"]], c.s)}</select></div>` : "");
   })();
   document.getElementById("indList").innerHTML = h;
 }
@@ -961,7 +990,7 @@ document.getElementById("indX").onclick = () => { menu.hidden = true; };
 menu.onclick = e => { if (e.target === menu) menu.hidden = true; };
 
 // ---- Cuenta regresiva de la vela ----
-const IV = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1d": 864e5 };
+const IV = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1d": 864e5, "1w": 6048e5 };
 const cd = document.getElementById("cd");
 const pw = () => { try { return chart1.priceScale("right").width() || 64; } catch (e) { return 64; } };
 const th = () => { if (panes.length) return 0; try { return chart1.timeScale().height() || 26; } catch (e) { return 26; } };
@@ -1454,6 +1483,132 @@ function alignScales() {
     if (w > minW) { minW = w; cs.forEach(c => c.applyOptions({ rightPriceScale: { minimumWidth: minW } })); }
   } catch (e) {}
 }
+// ---- Footprint: velas de 1h / 4h / 1d / 1w construidas con la presión % de las velas de 1 minuto ----
+const FP_TF = ["1h", "4h", "1d", "1w"];
+const fp = { on: false, bin: 0, ratio: 3, wick: 30, exh: 8, div: 10, poc: true, imb: true, abs: true, exhOn: true, divOn: true };
+try { Object.assign(fp, JSON.parse(lsGet("btcFp") || "{}")); } catch (e) {}
+const saveFp = () => { try { lsSet("btcFp", JSON.stringify(fp)); } catch (e) {} };
+const fpTfOk = () => FP_TF.includes(cur.tf);
+const fpActive = () => fp.on && fpTfOk() && M.sym === cur.sym && data.length > 1;
+const fpCache = new Map();
+function fpBinSize() {   // tamaño de fila: el manual, o uno "redondo" que deja ~18 filas en la vela típica
+  if (fp.bin > 0) return fp.bin;
+  const rs = data.slice(-100).map(d => d.high - d.low).sort((a, b) => a - b), med = rs[rs.length >> 1] || 1, raw = med / 18, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return Math.max(0.01, (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p);
+}
+function fpCalc(i, B) {   // reparte el % de cada minuto (cuerpo open→close) entre las filas de precio; sube = compra, baja = venta
+  const d = data[i], sec = TFSEC[cur.tf], sig = [M.ver, B, d.high, d.low, d.open, d.close, fp.ratio, fp.wick, fp.exh].join("|");
+  const c = fpCache.get(d.time); if (c && c.sig === sig) return c.f;
+  let f = null; const t0 = d.time;
+  if (M.minT !== null && t0 >= M.minT) {
+    const kLo = Math.floor(d.low / B), kHi = Math.floor(d.high / B), n = kHi - kLo + 1;
+    if (n >= 1 && n <= 400) {
+      const up = new Float64Array(n), dn = new Float64Array(n); let got = 0;
+      for (let t = t0; t < t0 + sec; t += 60) {
+        const r = M.map.get(t), cl = M.cl.get(t); if (r === undefined || cl === undefined) continue; got++;
+        if (!r) continue;
+        const op = cl / (1 + r / 100), a = Math.min(op, cl), b = Math.max(op, cl), amt = Math.abs(r), arr = r > 0 ? up : dn;
+        if (!(b > a)) continue;
+        const k0 = Math.max(kLo, Math.floor(a / B)), k1 = Math.min(kHi, Math.floor(b / B));
+        for (let k = k0; k <= k1; k++) { const ov = Math.min(b, (k + 1) * B) - Math.max(a, k * B); if (ov > 0) arr[k - kLo] += amt * ov / (b - a); }
+      }
+      if (got > 0) {
+        const tot = new Float64Array(n); let mx = 0, poc = 0, sU = 0, sD = 0;
+        for (let k = 0; k < n; k++) { tot[k] = up[k] + dn[k]; if (tot[k] > mx) { mx = tot[k]; poc = k; } sU += up[k]; sD += dn[k]; }
+        const fl = 0.02 * mx, ibB = new Uint8Array(n), ibS = new Uint8Array(n);   // desequilibrios en diagonal: compra del nivel k contra venta del k-1, y venta del k contra compra del k+1
+        for (let k = 0; k < n; k++) {
+          if (k > 0 && up[k] > fl && up[k] >= fp.ratio * Math.max(dn[k - 1], fl)) ibB[k] = 1;
+          if (k < n - 1 && dn[k] > fl && dn[k] >= fp.ratio * Math.max(up[k + 1], fl)) ibS[k] = 1;
+        }
+        const o = d.open, cl = d.close, h = d.high, l = d.low, rg = h - l || 1, bT = Math.max(o, cl), bB = Math.min(o, cl);
+        const wl = (bB - l) / rg * 100, wu = (h - bT) / rg * 100, zl = Math.min(n - 1, Math.floor(bB / B) - kLo), zu = Math.max(0, Math.floor(bT / B) - kLo);
+        let absL = null, absU = null, exhL = null, exhU = null;
+        if (wl >= fp.wick) { let u = 0, s = 0; for (let k = 0; k <= zl; k++) { u += up[k]; s += dn[k]; } if (u + s > 0) absL = { w: wl, lvl: l, sell: s, buy: u }; }   // mecha inferior grande: las ventas fueron absorbidas
+        if (wu >= fp.wick) { let u = 0, s = 0; for (let k = zu; k < n; k++) { u += up[k]; s += dn[k]; } if (u + s > 0) absU = { w: wu, lvl: h, sell: s, buy: u }; }   // mecha superior grande: las compras fueron absorbidas
+        if (n >= 6 && mx > 0) {   // agotamiento: las 2 filas del extremo casi no tuvieron actividad frente al POC (y no hay absorción de ese lado)
+          if (!absU && (tot[n - 1] + tot[n - 2]) / 2 < fp.exh / 100 * mx) exhU = { lvl: h };
+          if (!absL && (tot[0] + tot[1]) / 2 < fp.exh / 100 * mx) exhL = { lvl: l };
+        }
+        f = { n, kLo, B, up, dn, tot, ibB, ibS, poc, mx, delta: sU - sD, sU, sD, absL, absU, exhL, exhU };
+      }
+    }
+  }
+  if (fpCache.size > 800) fpCache.clear();
+  fpCache.set(d.time, { sig, f }); return f;
+}
+function fpDiv(i, f) {   // divergencia de delta: máximo (mínimo) nuevo de N velas con delta negativo (positivo)
+  const N = fp.div; if (i < N) return 0; let hh = -Infinity, ll = Infinity;
+  for (let j = i - N; j < i; j++) { hh = Math.max(hh, data[j].high); ll = Math.min(ll, data[j].low); }
+  const d = data[i]; return d.high > hh && f.delta < 0 ? -1 : d.low < ll && f.delta > 0 ? 1 : 0;
+}
+const fpRgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const fpNum = v => v < 0.005 ? "" : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+function fpDraw(right, H) {
+  if (!fpActive()) return;
+  const ts = chart1.timeScale(), rg = ts.getVisibleLogicalRange(); if (!rg) return;
+  const xa = ts.logicalToCoordinate(Math.floor(rg.from)), xb = ts.logicalToCoordinate(Math.floor(rg.from) + 1); if (xa === null || xb === null) return;
+  const sp = Math.abs(xb - xa), n0 = parseInt(colors.bg.slice(1), 16), light = (0.299 * (n0 >> 16) + 0.587 * ((n0 >> 8) & 255) + 0.114 * (n0 & 255)) / 255 > 0.5, ink = light ? "#131722" : "#e6e8ee";
+  if (sp < 14) { ctx.font = "12px system-ui"; ctx.fillStyle = ink; ctx.fillText("Footprint: acerca el zoom para ver las velas", 12, 18); return; }
+  const B = fpBinSize(), num = sp >= 60, i0 = Math.max(0, Math.floor(rg.from) - 1), i1 = Math.min(data.length - 1, Math.ceil(rg.to) + 1), w = Math.max(6, sp * 0.9), up = colors.up, dn = colors.down;
+  ctx.textBaseline = "middle";
+  for (let i = i0; i <= i1; i++) {
+    const f = fpCalc(i, B), x = ts.logicalToCoordinate(i); if (!f || x === null) continue;
+    const ys = new Array(f.n + 1); let okY = true; for (let k = 0; k <= f.n; k++) { ys[k] = candles.priceToCoordinate((f.kLo + k) * B); if (ys[k] === null) { okY = false; break; } }
+    if (!okY || ys[0] < -50 || ys[f.n] > H + 50) continue;
+    const x0 = x - w / 2, hw = w / 2, d = data[i];
+    ctx.fillStyle = colors.bg; ctx.fillRect(x0, ys[f.n], w, ys[0] - ys[f.n]);
+    for (let k = 0; k < f.n; k++) {
+      const yT = ys[k + 1], rh = ys[k] - yT; if (rh < 0.5 || yT > H || ys[k] < 0) continue;
+      if (num) {
+        ctx.fillStyle = fpRgba(dn, 0.1 + 0.6 * f.dn[k] / f.mx); ctx.fillRect(x0, yT, hw - 0.5, rh - 0.5);
+        ctx.fillStyle = fpRgba(up, 0.1 + 0.6 * f.up[k] / f.mx); ctx.fillRect(x0 + hw + 0.5, yT, hw - 0.5, rh - 0.5);
+        if (rh >= 9) {
+          ctx.font = `${Math.min(11, Math.floor(rh) - 1)}px system-ui`; const yc = yT + rh / 2;
+          ctx.textAlign = "right"; ctx.fillStyle = ink; ctx.font = (f.ibS[k] && fp.imb ? "bold " : "") + ctx.font; ctx.fillText(fpNum(f.dn[k]), x0 + hw - 4, yc);
+          ctx.textAlign = "left"; ctx.font = ctx.font.replace("bold ", ""); if (f.ibB[k] && fp.imb) ctx.font = "bold " + ctx.font; ctx.fillText(fpNum(f.up[k]), x0 + hw + 4, yc); ctx.font = ctx.font.replace("bold ", "");
+        }
+        if (fp.imb) { ctx.lineWidth = 1.5; if (f.ibS[k]) { ctx.strokeStyle = dn; ctx.strokeRect(x0 + 0.75, yT + 0.75, hw - 2, rh - 2); } if (f.ibB[k]) { ctx.strokeStyle = up; ctx.strokeRect(x0 + hw + 1.25, yT + 0.75, hw - 2, rh - 2); } }
+      } else {
+        ctx.fillStyle = fpRgba(f.up[k] >= f.dn[k] ? up : dn, 0.12 + 0.78 * f.tot[k] / f.mx); ctx.fillRect(x0, yT, w, rh - 0.5);
+        if (fp.imb) { if (f.ibB[k]) { ctx.fillStyle = up; ctx.fillRect(x0 + w - 3, yT, 3, rh - 0.5); } if (f.ibS[k]) { ctx.fillStyle = dn; ctx.fillRect(x0 + 4, yT, 3, rh - 0.5); } }
+      }
+    }
+    if (fp.poc) { const k = f.poc; ctx.lineWidth = 1.5; ctx.strokeStyle = "#f5c542"; ctx.strokeRect(x0 + 0.5, ys[k + 1] + 0.5, w - 1, Math.max(1, ys[k] - ys[k + 1] - 1)); }
+    const yO = candles.priceToCoordinate(d.open), yC = candles.priceToCoordinate(d.close);
+    if (yO !== null && yC !== null) { ctx.fillStyle = d.close >= d.open ? up : dn; ctx.fillRect(x0 - 1, Math.min(yO, yC), 3, Math.max(1, Math.abs(yO - yC))); }
+    ctx.textAlign = "center";
+    let yb = ys[0] + 10, yt = ys[f.n] - 8;
+    const wide = sp >= 170, mid = sp >= 60;
+    if (sp >= 40) { ctx.font = "bold 11px system-ui"; ctx.fillStyle = f.delta >= 0 ? up : dn; ctx.fillText(`Δ ${f.delta >= 0 ? "+" : ""}${fmt(f.delta, 2)}%`, x, yb); yb += 13; }
+    const tag = (txt, col, below) => { ctx.font = "bold 11px system-ui"; ctx.fillStyle = col; if (below) { ctx.fillText(txt, x, yb); yb += 12; } else { ctx.fillText(txt, x, yt); yt -= 12; } };
+    const A = "#ffb300", E = "#ab47bc", V = "#29b6f6";
+    if (fp.abs && f.absL) { tag(wide ? `ABS▲ ${fmt(f.absL.lvl, 0)} · mecha ${f.absL.w.toFixed(0)}%` : mid ? `ABS▲ ${f.absL.w.toFixed(0)}%` : "A▲", A, true); }
+    if (fp.abs && f.absU) { tag(wide ? `ABS▼ ${fmt(f.absU.lvl, 0)} · mecha ${f.absU.w.toFixed(0)}%` : mid ? `ABS▼ ${f.absU.w.toFixed(0)}%` : "A▼", A, false); }
+    if (fp.exhOn && f.exhL) tag(mid ? "AGOT▲" : "E▲", E, true);
+    if (fp.exhOn && f.exhU) tag(mid ? "AGOT▼" : "E▼", E, false);
+    if (fp.divOn) { const dv = fpDiv(i, f); if (dv > 0) tag(mid ? "DIV▲" : "D▲", V, true); else if (dv < 0) tag(mid ? "DIV▼" : "D▼", V, false); }
+  }
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+}
+const fpEl = id => document.getElementById(id), fpPanel = fpEl("fp");
+function fpNote() {
+  const ok = fpTfOk(), st = M.loading ? ` · cargando velas de 1 min… ${M.pct}%` : M.err ? " · error de red (reintenta solo)" : "";
+  fpEl("fpNote").textContent = !fp.on ? "Desactivado." : !ok ? "Cambia el gráfico a 1h, 4h, 1d o 1w para ver el footprint." : `Fila: ${fmt(fpBinSize(), 2)} USDT${fp.bin > 0 ? "" : " (auto)"}${st}`;
+}
+function fpFill() {
+  fpEl("fpOn").checked = fp.on; fpEl("fpBin").value = fp.bin; fpEl("fpRatio").value = fp.ratio; fpEl("fpWick").value = fp.wick; fpEl("fpExh").value = fp.exh; fpEl("fpDiv").value = fp.div;
+  ["poc", "imb", "abs", "exhOn", "divOn"].forEach(k => { fpEl("fp_" + k).checked = fp[k]; }); fpNote();
+}
+function fpRead() {
+  const num = (id, lo, hi, d) => { const v = +fpEl(id).value; return Number.isFinite(v) && fpEl(id).value !== "" ? Math.max(lo, Math.min(hi, v)) : d; };
+  fp.on = fpEl("fpOn").checked; fp.bin = num("fpBin", 0, 1e6, fp.bin); fp.ratio = num("fpRatio", 1.2, 50, fp.ratio); fp.wick = num("fpWick", 5, 90, fp.wick); fp.exh = num("fpExh", 1, 50, fp.exh); fp.div = Math.round(num("fpDiv", 2, 200, fp.div));
+  ["poc", "imb", "abs", "exhOn", "divOn"].forEach(k => { fp[k] = fpEl("fp_" + k).checked; });
+  saveFp(); fpNote(); if (fp.on && fpTfOk()) m1Need();
+}
+fpPanel.addEventListener("input", fpRead);
+fpEl("fpBtn").onclick = () => { fpPanel.hidden = !fpPanel.hidden; if (!fpPanel.hidden) fpFill(); };
+fpEl("fpX").onclick = () => { fpPanel.hidden = true; };
+setInterval(() => { if (fp.on && fpTfOk()) m1Need(); if (!fpPanel.hidden) fpNote(); }, 2000);
 function render() {
   alignScales();
   const box = cv.parentElement, W = box.clientWidth, H = box.clientHeight, dpr = devicePixelRatio || 1;
@@ -1461,6 +1616,7 @@ function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const right = W - pw(); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, right, H - th()); ctx.clip();
   vpRects.length = 0;
+  fpDraw(right, H);
   drawings.forEach(d => {
     if (d.pn) return;   // los dibujos de un indicador se pintan en su panel
     drawOne(d, right);
